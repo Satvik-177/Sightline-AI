@@ -8,6 +8,7 @@ import { AppError } from "./utils/AppError.js";
 import authRoute from "./routes/auth.routes.js";
 import router from "./routes/admin.routes.js";
 import { apiLimiter } from "./middleware/rateLimit.middleware.js";
+import routes from "./routes/conversation.routes.js";
 
 const app = express()
 
@@ -32,6 +33,7 @@ app.use("/api",apiLimiter)
 
 app.use("/api/auth", authRoute)
 app.use("/api/admin",router)
+app.use("/api/conversations",routes)
 
 app.use(errorHandler)
 
