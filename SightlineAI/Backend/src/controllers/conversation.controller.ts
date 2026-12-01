@@ -1,6 +1,8 @@
 import type { Request, Response } from "express";
 import { createConversation, getConversationMessages, getUserConversations } from "../services/conversation.service.js";
 import { AppError } from "../utils/AppError.js";
+import { sendMessageSchema } from "../validators/message.validator.js";
+import { saveUserMessage } from "../services/message.service.js";
 
 export async function createConversationController(
 
@@ -64,3 +66,4 @@ export async function getConversationMessageController(
         data:messages
     })
 }
+
