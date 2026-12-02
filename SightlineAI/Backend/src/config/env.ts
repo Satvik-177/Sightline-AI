@@ -8,10 +8,10 @@ const envSchema = z.object({
 
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
 
-  OPENAI_API_KEY: z.string().optional(),
+  GROQ_API_KEY: z.string().min(1),
 
-  OPENAI_MODEL: z.string().default("gpt-4o-mini"),
-
+  GROQ_MODEL: z.string().min(1),
+  
   MONGODB_URI: z.string().optional(),
 
   CLIENT_ORIGIN: z.string().default("http://localhost:5173"),

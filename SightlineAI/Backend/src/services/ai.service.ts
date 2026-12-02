@@ -1,23 +1,26 @@
-import { ChatOpenAI } from "@langchain/openai"
 import { env } from "../config/env.js"
+import { ChatGroq } from "@langchain/groq";
+import type { BaseMessage } from "@langchain/core/messages";
 
-const model = new ChatOpenAI({
-    model:env.OPENAI_MODEL,
-    apiKey:env.OPENAI_API_KEY,
+const model = new ChatGroq({
+    model:env.GROQ_MODEL,
+    apiKey:env.GROQ_API_KEY,
     temperature:0.7
 
 })
 
-export async function generateAiResponse(prompt:string):Promise<string>{
+export async function generateAiResponse(
+    messages:BaseMessage[]
+){
 
-    const response = await model.invoke(prompt)
+    const response = await model.invoke(messages)
 
     if(typeof response.content === "string"){
         return response.content
     }
 
     return response.content
-           .filter((block)=>block.type === "string")
+           .filter((block)=>block.type === "text")
            .map((block)=>block.text)
            .join("")
 
