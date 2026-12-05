@@ -6,6 +6,8 @@ export interface IMessage {
     conversationId: mongoose.Types.ObjectId;
     role: MessageRole;
     content: string;
+    createdAt: Date;
+    updatedAt: Date;
 }
 
 const messageSchema = new Schema<IMessage>(
