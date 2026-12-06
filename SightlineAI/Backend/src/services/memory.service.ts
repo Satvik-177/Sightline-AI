@@ -32,29 +32,75 @@ interface RetrieveMemoryParams {
 }
 
 
+let payloadIndexesPromise: Promise<void> | null = null;
+
+
+async function ensurePayloadIndexes(): Promise<void> {
+
+    if (!payloadIndexesPromise) {
+
+        payloadIndexesPromise = (async () => {
+
+            const collection = await qdrantClient.getCollection(
+                CONVERSATION_COLLECTION
+            );
+
+            const payloadSchema = collection.payload_schema ?? {};
+
+            const indexedFields = [
+                "userId",
+                "conversationId",
+                "role"
+            ];
+
+            for (const field of indexedFields) {
+
+                if (!Object.prototype.hasOwnProperty.call(payloadSchema, field)) {
+
+                    await qdrantClient.createPayloadIndex(
+                        CONVERSATION_COLLECTION,
+                        {
+                            field_name: field,
+                            field_schema: "keyword",
+                            wait: true
+                        }
+                    );
+                }
+            }
+
+        })().catch((error) => {
+
+            payloadIndexesPromise = null;
+            throw error;
+
+        });
+    }
+
+    await payloadIndexesPromise;
+}
+
+
 export async function storeMessageEmbedding(
     message: StoreMessageParams
 ) {
+
+    await ensurePayloadIndexes();
 
     const pointId = uuidv5(
         `Sightline-message: ${message.messageId}`,
         MESSAGE_NAMESPACE
     );
 
-    const vector = await embeddings.embedQuery(
-        message.content
-    );
+    const vector = await embeddings.embedQuery(message.content);
 
     await qdrantClient.upsert(
         CONVERSATION_COLLECTION,
         {
             wait: true,
-
             points: [
                 {
                     id: pointId,
                     vector,
-
                     payload: {
                         userId: message.userId,
                         conversationId: message.conversationId,
@@ -83,9 +129,9 @@ export async function retrieveRelevantMemories(
         limit = MEMORY_SEARCH_LIMIT
     } = params;
 
+    await ensurePayloadIndexes();
 
     const queryVector = await embeddings.embedQuery(query);
-
 
     const mustFilters: Array<{
         key: string;
@@ -93,24 +139,22 @@ export async function retrieveRelevantMemories(
     }> = [
         {
             key: "userId",
-            match: {
-                value: userId
-            }
+            match: { value: userId }
+        },
+        {
+            key: "role",
+            match: { value: "user" }
         }
     ];
-
 
     if (conversationId) {
 
         mustFilters.push({
             key: "conversationId",
-            match: {
-                value: conversationId
-            }
+            match: { value: conversationId }
         });
 
     }
-
 
     const searchResult = await qdrantClient.query(
         CONVERSATION_COLLECTION,
@@ -118,11 +162,9 @@ export async function retrieveRelevantMemories(
             query: queryVector,
             limit,
             score_threshold: MEMORY_SCORE_THRESHOLD,
-
             filter: {
                 must: mustFilters
             },
-
             with_payload: true
         }
     );
@@ -135,9 +177,7 @@ export async function retrieveRelevantMemories(
         return {
             messageId: String(payload.messageId ?? ""),
             conversationId: String(payload.conversationId ?? ""),
-            role: payload.role === "assistant"
-                ? "assistant" as const
-                : "user" as const,
+            role: "user" as const,
             content: String(payload.content ?? ""),
             score: point.score,
             createdAt: String(payload.createdAt ?? "")

@@ -1,7 +1,11 @@
+
 import type { Request, Response } from "express";
+
 import { AppError } from "../utils/AppError.js";
-import { sendChatMessage } from "../services/chat.service.js";
 import { sendMessageSchema } from "../validators/message.validator.js";
+
+import { sendChatMessage } from "../services/chat.service.js";
+
 
 export async function sendChatMessageController(
     req: Request,
@@ -16,24 +20,23 @@ export async function sendChatMessageController(
 
     const conversationId = req.params.conversationId;
 
-    if (!conversationId || typeof conversationId !== "string") {
-        throw new AppError("Invalid conversationId", 400);
+    if (typeof conversationId !== "string") {
+        throw new AppError("Invalid conversation ID", 400);
     }
 
     const parsedBody = sendMessageSchema.safeParse(req.body);
 
-    if (parsedBody.success === false) {
-        throw new AppError("Invalid message content", 400);
+    if (!parsedBody.success) {
+        throw new AppError("Invalid message data", 400);
     }
+
+    const content = parsedBody.data.content;
 
     const result = await sendChatMessage(
         currentUser.id,
         conversationId,
-        parsedBody.data.content
+        content
     );
 
-    res.status(200).json({
-        success: true,
-        data: result
-    });
+    res.status(200).json(result);
 }
