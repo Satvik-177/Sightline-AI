@@ -13,9 +13,10 @@ import {
 import { saveUserMessage } from "./message.service.js";
 
 import {
-    storeMessageEmbedding,
     retrieveRelevantMemories
 } from "./memory.service.js";
+
+import { addEmbeddingJob } from "../queues/embedding.queue.js";
 
 import {
     HumanMessage,
@@ -295,35 +296,42 @@ async function saveAssistantResponse(
         );
     }
 
-    try {
-        await Promise.all([
-            storeMessageEmbedding({
-                userId,
-                conversationId,
-                messageId: userMessage._id.toString(),
-                role: "user",
-                content: userMessage.content,
-                createdAt: userMessage.createdAt
-            }),
-            storeMessageEmbedding({
-                userId,
-                conversationId,
-                messageId: assistantMessage._id.toString(),
-                role: "assistant",
-                content: assistantMessage.content,
-                createdAt: assistantMessage.createdAt
-            })
-        ]);
-    } catch (error) {
-        logger.error(
-            {
-                err: error,
-                userId,
-                conversationId
-            },
-            "Qdrant message indexing failed"
-        );
-    }
+    // Enqueue embedding jobs for background processing.
+    const embeddingJobs = await Promise.allSettled([
+        addEmbeddingJob({
+            userId,
+            conversationId,
+            messageId: userMessage._id.toString(),
+            role: "user",
+            content: userMessage.content,
+            createdAt: userMessage.createdAt.toISOString()
+        }),
+
+        addEmbeddingJob({
+            userId,
+            conversationId,
+            messageId: assistantMessage._id.toString(),
+            role: "assistant",
+            content: assistantMessage.content,
+            createdAt: assistantMessage.createdAt.toISOString()
+        })
+    ]);
+
+    embeddingJobs.forEach((result, index) => {
+        if (result.status === "rejected") {
+            logger.error(
+                {
+                    err: result.reason,
+                    userId,
+                    conversationId,
+                    messageId: index === 0
+                        ? userMessage._id.toString()
+                        : assistantMessage._id.toString()
+                },
+                "Failed to enqueue message embedding job"
+            );
+        }
+    });
 
     await Conversation.updateOne(
         { _id: conversationId, userId },
