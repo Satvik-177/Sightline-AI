@@ -66,11 +66,17 @@ async function startServer(): Promise<void> {
         await initializeQdrant();
 
 
-        // 5. Start embedding worker
+        // 5. Wait for embedding queue readiness
+        await embeddingQueue.waitUntilReady();
+
+
+        // 6. Start and wait for embedding worker
         embeddingWorker = startEmbeddingWorker();
 
+        await embeddingWorker.waitUntilReady();
 
-        // 6. Start Express server
+
+        // 7. Start Express server
         const server = app.listen(env.PORT, () => {
 
             logger.info(
@@ -219,7 +225,6 @@ async function startServer(): Promise<void> {
         );
 
 
-        // Cleanup partially initialized services
         if (embeddingWorker) {
 
             await cleanupStep(
@@ -259,6 +264,5 @@ async function startServer(): Promise<void> {
     }
 
 }
-
 
 void startServer();

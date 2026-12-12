@@ -3,6 +3,7 @@ import { Conversation } from "../Models/Conversation.js";
 import { Message } from "../Models/Message.js";
 import { AppError } from "../utils/AppError.js";
 import { logger } from "../utils/logger.js";
+import { redis } from "../config/redis.js";
 
 import {
     generateAiResponse,
@@ -337,6 +338,15 @@ async function saveAssistantResponse(
         { _id: conversationId, userId },
         { $set: { updatedAt: new Date() } }
     );
+
+    try {
+    await redis.del(`conversations:${userId}`);
+} catch (error) {
+    logger.error(
+        { err: error, userId },
+        "Conversation cache invalidation failed after message update"
+    );
+}
 
     return assistantMessage;
 }
