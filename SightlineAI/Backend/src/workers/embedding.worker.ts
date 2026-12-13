@@ -1,3 +1,4 @@
+
 import { Worker, type Job } from "bullmq";
 import { queueRedis } from "../config/queueRedis.js";
 import { storeMessageEmbedding } from "../services/memory.service.js";
@@ -15,7 +16,8 @@ export function startEmbeddingWorker(): Worker<EmbeddingJobData> {
             logger.info(
                 {
                     jobId: job.id,
-                    messageId: job.data.messageId
+                    messageId: job.data.messageId,
+                    requestId: job.data.requestId
                 },
                 "Processing embedding job"
             );
@@ -32,7 +34,8 @@ export function startEmbeddingWorker(): Worker<EmbeddingJobData> {
             logger.info(
                 {
                     jobId: job.id,
-                    messageId: job.data.messageId
+                    messageId: job.data.messageId,
+                    requestId: job.data.requestId
                 },
                 "Message embedding stored successfully"
             );
@@ -48,7 +51,11 @@ export function startEmbeddingWorker(): Worker<EmbeddingJobData> {
     worker.on("completed", (job) => {
 
         logger.info(
-            { jobId: job.id },
+            {
+                jobId: job.id,
+                messageId: job.data.messageId,
+                requestId: job.data.requestId
+            },
             "Embedding job completed"
         );
 
@@ -61,6 +68,7 @@ export function startEmbeddingWorker(): Worker<EmbeddingJobData> {
             {
                 jobId: job?.id,
                 messageId: job?.data.messageId,
+                requestId: job?.data.requestId,
                 err: error
             },
             "Embedding job failed"

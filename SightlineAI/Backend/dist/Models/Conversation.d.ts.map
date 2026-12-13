@@ -1,0 +1,1 @@
+{"version":3,"file":"Conversation.d.ts","sourceRoot":"","sources":["../../src/Models/Conversation.ts"],"names":[],"mappings":"AACA,OAAO,QAA2B,MAAM,UAAU,CAAC;AAEnD,MAAM,WAAW,aAAa;IAC1B,MAAM,EAAE,QAAQ,CAAC,KAAK,CAAC,QAAQ,CAAC;IAChC,KAAK,EAAE,MAAM,CAAC;IACd,OAAO,EAAE,MAAM,CAAC;IAChB,uBAAuB,EAAE,QAAQ,CAAC,KAAK,CAAC,QAAQ,GAAG,IAAI,CAAC;CAC3D;AA6BD,eAAO,MAAM,YAAY;;;;;;;;;;EAGxB,CAAC"}

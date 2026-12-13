@@ -1,11 +1,8 @@
-
 import type { Request, Response } from "express";
 
 import { AppError } from "../utils/AppError.js";
 import { sendMessageSchema } from "../validators/message.validator.js";
-
 import { sendChatMessage } from "../services/chat.service.js";
-
 
 export async function sendChatMessageController(
     req: Request,
@@ -31,11 +28,13 @@ export async function sendChatMessageController(
     }
 
     const content = parsedBody.data.content;
+    const requestId = String(req.id);
 
     const result = await sendChatMessage(
         currentUser.id,
         conversationId,
-        content
+        content,
+        requestId
     );
 
     res.status(200).json(result);

@@ -1,4 +1,3 @@
-
 import app from "./app.js";
 import { env } from "./config/env.js";
 import { connectDB } from "./config/database.js";
@@ -20,6 +19,9 @@ import { initializeQdrant } from "./services/qdrant.service.js";
 import { logger } from "./utils/logger.js";
 
 import mongoose from "mongoose";
+
+
+const SHUTDOWN_TIMEOUT_MS = 60_000;
 
 
 async function cleanupStep(
@@ -80,27 +82,47 @@ async function startServer(): Promise<void> {
         const server = app.listen(env.PORT, () => {
 
             logger.info(
-                `Server running on port ${env.PORT}`
+                { port: env.PORT },
+                "Server started successfully"
             );
 
         });
 
 
-        // Graceful shutdown
         let isShuttingDown = false;
+
 
         async function shutdown(signal: string): Promise<void> {
 
+            // Prevent duplicate shutdown execution
             if (isShuttingDown) {
+                logger.warn(
+                    { signal },
+                    "Shutdown already in progress"
+                );
                 return;
             }
 
             isShuttingDown = true;
 
+
             logger.info(
                 { signal },
                 "Graceful shutdown initiated"
             );
+
+
+            // Force process termination if graceful shutdown hangs
+            const forceShutdownTimer = setTimeout(() => {
+
+                logger.fatal(
+                    "Graceful shutdown timed out. Forcing process exit."
+                );
+
+                process.exit(1);
+
+            }, SHUTDOWN_TIMEOUT_MS);
+
 
             let shutdownSuccessful = true;
 
@@ -119,6 +141,9 @@ async function startServer(): Promise<void> {
                         }
 
                     });
+
+                    // Close idle keep-alive connections
+                    server.closeIdleConnections();
 
                 })
             );
@@ -187,10 +212,13 @@ async function startServer(): Promise<void> {
             }
 
 
+            clearTimeout(forceShutdownTimer);
+
+
             if (shutdownSuccessful) {
 
                 logger.info(
-                    "Application shutdown completed"
+                    "Application shutdown completed successfully"
                 );
 
                 process.exit(0);
@@ -208,10 +236,13 @@ async function startServer(): Promise<void> {
         }
 
 
+        // Handle terminal shutdown
         process.on("SIGINT", () => {
             void shutdown("SIGINT");
         });
 
+
+        // Handle Docker/container termination
         process.on("SIGTERM", () => {
             void shutdown("SIGTERM");
         });
@@ -219,12 +250,13 @@ async function startServer(): Promise<void> {
 
     } catch (error) {
 
-        logger.error(
+        logger.fatal(
             { err: error },
             "Server startup failed"
         );
 
 
+        // Cleanup partially initialized resources
         if (embeddingWorker) {
 
             await cleanupStep(
@@ -264,5 +296,6 @@ async function startServer(): Promise<void> {
     }
 
 }
+
 
 void startServer();

@@ -279,7 +279,8 @@ async function saveAssistantResponse(
     userId: string,
     conversationId: string,
     userMessage: any,
-    assistantContent: string
+    assistantContent: string,
+    requestId?: string
 ) {
 
     const assistantMessage = await Message.create({
@@ -292,7 +293,7 @@ async function saveAssistantResponse(
         await updateConversationSummary(conversationId, userId);
     } catch (error) {
         logger.error(
-            { err: error, userId, conversationId },
+            { err: error, userId, conversationId, requestId },
             "Conversation summarization failed"
         );
     }
@@ -305,7 +306,8 @@ async function saveAssistantResponse(
             messageId: userMessage._id.toString(),
             role: "user",
             content: userMessage.content,
-            createdAt: userMessage.createdAt.toISOString()
+            createdAt: userMessage.createdAt.toISOString(),
+            requestId
         }),
 
         addEmbeddingJob({
@@ -314,7 +316,8 @@ async function saveAssistantResponse(
             messageId: assistantMessage._id.toString(),
             role: "assistant",
             content: assistantMessage.content,
-            createdAt: assistantMessage.createdAt.toISOString()
+            createdAt: assistantMessage.createdAt.toISOString(),
+            requestId
         })
     ]);
 
@@ -325,6 +328,7 @@ async function saveAssistantResponse(
                     err: result.reason,
                     userId,
                     conversationId,
+                    requestId,
                     messageId: index === 0
                         ? userMessage._id.toString()
                         : assistantMessage._id.toString()
@@ -340,13 +344,16 @@ async function saveAssistantResponse(
     );
 
     try {
-    await redis.del(`conversations:${userId}`);
-} catch (error) {
-    logger.error(
-        { err: error, userId },
-        "Conversation cache invalidation failed after message update"
-    );
-}
+        await redis.del(
+            `conversations:${userId}`,
+            `conversation-messages:${userId}:${conversationId}`
+        );
+    } catch (error) {
+        logger.error(
+            { err: error, userId, conversationId, requestId },
+            "Conversation cache invalidation failed after message update"
+        );
+    }
 
     return assistantMessage;
 }
@@ -355,7 +362,8 @@ async function saveAssistantResponse(
 export async function sendChatMessage(
     userId: string,
     conversationId: string,
-    content: string
+    content: string,
+    requestId: string
 ) {
 
     const userMessage = await saveUserMessage(
@@ -376,7 +384,7 @@ export async function sendChatMessage(
         aiResponse = await generateAiResponse(context.messages);
     } catch (error) {
         logger.error(
-            { err: error, userId, conversationId },
+            { err: error, userId, conversationId, requestId },
             "AI Response generation failed"
         );
 
@@ -390,7 +398,8 @@ export async function sendChatMessage(
         userId,
         conversationId,
         userMessage,
-        aiResponse
+        aiResponse,
+        requestId
     );
 
     return {
@@ -400,7 +409,7 @@ export async function sendChatMessage(
 }
 
 
-// Streaming chat response
+// Streaming chat response - reserved for Phase 5
 export async function* streamChatMessage(
     userId: string,
     conversationId: string,
