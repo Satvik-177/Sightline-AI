@@ -1,6 +1,9 @@
 import type { Request, Response, NextFunction } from "express";
 
-import { getEmbeddingQueueMetrics } from "../services/queue-monitoring.service.js";
+import {
+    getEmbeddingQueueMetrics,
+    getEmbeddingQueueHealth
+} from "../services/queue-monitoring.service.js";
 
 export async function getQueueMetrics(
     _req: Request,
@@ -13,6 +16,23 @@ export async function getQueueMetrics(
         res.status(200).json({
             success: true,
             data: metrics
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function getQueueHealth(
+    _req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> {
+    try {
+        const health = await getEmbeddingQueueHealth();
+
+        res.status(200).json({
+            success: true,
+            data: health
         });
     } catch (error) {
         next(error);
