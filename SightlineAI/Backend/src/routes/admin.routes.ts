@@ -1,10 +1,26 @@
-import express from "express"
-import { protect } from "../middleware/auth.middleware.js"
-import { restrictTo } from "../middleware/authorize.middleware.js"
-import { adminDashboard } from "../controllers/admin.controller.js"
 
-const router = express.Router()
+import express from "express";
 
-router.get("/dashboard",protect,restrictTo("admin"),adminDashboard)
+import { protect } from "../middleware/auth.middleware.js";
+import { restrictTo } from "../middleware/authorize.middleware.js";
 
-export default router
+import { adminDashboard } from "../controllers/admin.controller.js";
+import { getQueueMetrics } from "../controllers/queue-monitoring.controller.js";
+
+const router = express.Router();
+
+router.get(
+    "/dashboard",
+    protect,
+    restrictTo("admin"),
+    adminDashboard
+);
+
+router.get(
+    "/queue/metrics",
+    protect,
+    restrictTo("admin"),
+    getQueueMetrics
+);
+
+export default router;
