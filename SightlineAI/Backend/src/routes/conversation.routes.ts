@@ -1,7 +1,7 @@
 import express from "express"
 import { protect } from "../middleware/auth.middleware.js"
 import { createConversationController, getConversationMessageController, getUserConversationsController } from "../controllers/conversation.controller.js"
-import { sendChatMessageController } from "../controllers/chat.controller.js"
+import { sendChatMessageController, streamChatMessageController } from "../controllers/chat.controller.js"
 
 const routes = express.Router()
 
@@ -12,6 +12,12 @@ routes.post(
     "/:conversationId/messages",
     protect,
     sendChatMessageController
+);
+
+routes.post(
+    "/:conversationId/messages/stream",
+    protect,
+    streamChatMessageController
 );
 
 export default routes

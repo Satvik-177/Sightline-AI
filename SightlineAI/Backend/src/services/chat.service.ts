@@ -409,19 +409,21 @@ export async function sendChatMessage(
 }
 
 
-// Streaming chat response - reserved for Phase 5
 export async function* streamChatMessage(
     userId: string,
     conversationId: string,
-    content: string
+    content: string,
+    requestId: string
 ): AsyncGenerator<string> {
 
+    // Step 1: Persist the incoming user message.
     const userMessage = await saveUserMessage(
         userId,
         conversationId,
         content
     );
 
+    // Step 2: Prepare conversation history and relevant memory.
     const context = await prepareConversationContext(
         userId,
         conversationId,
@@ -430,6 +432,7 @@ export async function* streamChatMessage(
 
     let fullResponse = "";
 
+    // Step 3: Generate and stream the AI response.
     try {
 
         const stream = await streamAiResponse(context.messages);
@@ -458,8 +461,13 @@ export async function* streamChatMessage(
     } catch (error) {
 
         logger.error(
-            { err: error, userId, conversationId },
-            "Streaming AI response failed"
+            {
+                err: error,
+                userId,
+                conversationId,
+                requestId
+            },
+            "Streaming AI response generation failed"
         );
 
         throw new AppError(
@@ -468,17 +476,48 @@ export async function* streamChatMessage(
         );
     }
 
+    // Step 4: Ensure the model generated a usable response.
     if (!fullResponse.trim()) {
+
+        logger.error(
+            {
+                userId,
+                conversationId,
+                requestId
+            },
+            "AI returned an empty streaming response"
+        );
+
         throw new AppError(
             "AI returned an empty response",
             502
         );
     }
 
-    await saveAssistantResponse(
-        userId,
-        conversationId,
-        userMessage,
-        fullResponse
-    );
+    // Step 5: Persist the completed assistant response.
+    try {
+
+        await saveAssistantResponse(
+            userId,
+            conversationId,
+            userMessage,
+            fullResponse,
+            requestId
+        );
+
+    } catch (error) {
+
+        logger.error(
+            {
+                err: error,
+                userId,
+                conversationId,
+                requestId,
+                responseLength: fullResponse.length
+            },
+            "Failed to persist streamed assistant response"
+        );
+
+        throw error;
+    }
 }

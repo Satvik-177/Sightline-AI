@@ -88,10 +88,13 @@ export async function streamChatMessageController(
 
     try {
 
+        const requestId = String(req.id)
+
         const responseStream = streamChatMessage(
             currentUser.id,
             conversationId,
-            content
+            content,
+            requestId
         );
 
         for await (const chunk of responseStream) {
