@@ -75,14 +75,15 @@ app.use(
     })
 );
 
+
 app.use((req, res, next) => {
     const startTime = process.hrtime.bigint();
+
+    res.setHeader("X-Response-Time", "0ms");
 
     res.on("finish", () => {
         const durationMs =
             Number(process.hrtime.bigint() - startTime) / 1_000_000;
-
-        res.setHeader("X-Response-Time", `${durationMs.toFixed(2)}ms`);
 
         if (durationMs > SLOW_REQUEST_THRESHOLD_MS) {
             logger.warn(

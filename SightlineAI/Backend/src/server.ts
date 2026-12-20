@@ -4,6 +4,11 @@ import { env } from "./config/env.js";
 import { connectDB } from "./config/database.js";
 
 import {
+    initializeMcpService,
+    closeMcpAdapter
+} from "./services/mcp.service.js";
+
+import {
     connectRedis,
     disconnectRedis
 } from "./config/redis.js";
@@ -89,7 +94,12 @@ async function startServer(): Promise<void> {
         await embeddingWorker.waitUntilReady();
 
 
-        // 8. Start Express server
+        // 8. Initialize MCP in the background
+        // MCP failure will not prevent the backend from starting.
+        void initializeMcpService();
+
+
+        // 9. Start Express server
         const server = app.listen(env.PORT, () => {
 
             logger.info(
@@ -205,7 +215,18 @@ async function startServer(): Promise<void> {
             }
 
 
-            // 5. Disconnect BullMQ Redis
+            // 5. Close MCP adapter
+            const mcpClosed = await cleanupStep(
+                "MCP adapter shutdown",
+                () => closeMcpAdapter()
+            );
+
+            if (!mcpClosed) {
+                shutdownSuccessful = false;
+            }
+
+
+            // 6. Disconnect BullMQ Redis
             const queueRedisClosed = await cleanupStep(
                 "Queue Redis disconnect",
                 () => disconnectQueueRedis()
@@ -216,7 +237,7 @@ async function startServer(): Promise<void> {
             }
 
 
-            // 6. Disconnect normal Redis
+            // 7. Disconnect normal Redis
             const redisClosed = await cleanupStep(
                 "Redis disconnect",
                 () => disconnectRedis()
@@ -227,7 +248,7 @@ async function startServer(): Promise<void> {
             }
 
 
-            // 7. Disconnect MongoDB
+            // 8. Disconnect MongoDB
             const mongoClosed = await cleanupStep(
                 "MongoDB disconnect",
                 () => mongoose.disconnect()
@@ -307,6 +328,13 @@ async function startServer(): Promise<void> {
         await cleanupStep(
             "Embedding queue cleanup",
             () => embeddingQueue.close()
+        );
+
+
+        // Cleanup MCP adapter if it was initialized
+        await cleanupStep(
+            "MCP adapter cleanup",
+            () => closeMcpAdapter()
         );
 
 

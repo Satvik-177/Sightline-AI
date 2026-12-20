@@ -23,7 +23,7 @@ function getMcpAdapter(): MCPAdapter{
     return mcpAdapter
 }
 
-export async function getMCPTools(): Promise<McpTools>{
+export async function getMcpTools(): Promise<McpTools>{
 
     if(!toolsPromise){
         toolsPromise = getMcpAdapter()
@@ -53,7 +53,31 @@ export async function getMCPTools(): Promise<McpTools>{
     return toolsPromise
 }
 
-export async function closeMcpAdater():Promise<void>{
+export async function initializeMcpService():Promise<void>{
+
+    try{
+        const tools = await getMcpTools()
+
+        logger.info(
+            {
+                toolCount:tools.length,
+                toolNames:tools.map((tool)=>tool.name)
+            }
+        )
+
+    }
+
+    catch(error){
+
+        logger.warn(
+            {err:error},
+            "MCP initialization failed; normal AI responses remain available"
+        )
+    }
+}
+
+
+export async function closeMcpAdapter():Promise<void>{
 
     if(mcpAdapter){
 
