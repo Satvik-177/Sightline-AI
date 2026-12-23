@@ -6,10 +6,16 @@ import { logger } from "../utils/logger.js";
 import { redis } from "../config/redis.js";
 
 import {
-    generateAiResponse,
     generateConversationSummary,
     streamAiResponse
 } from "./ai.service.js";
+
+import { runChatWorkflow } from "./chat.graph.js";
+
+import {
+    classifyChatIntent,
+    type ChatIntent
+} from "./intent.service.js";
 
 import { saveUserMessage } from "./message.service.js";
 
@@ -205,10 +211,12 @@ async function updateConversationSummary(
 }
 
 
+// Prepare conversation history and intent-aware memories.
 async function prepareConversationContext(
     userId: string,
     conversationId: string,
-    content: string
+    content: string,
+    requestId: string
 ) {
 
     const conversation = await Conversation.findOne({
@@ -220,6 +228,31 @@ async function prepareConversationContext(
         throw new AppError("Conversation not found", 404);
     }
 
+    // Step 1: Classify the user's intent.
+    const classification = await classifyChatIntent(content);
+
+    const intent: ChatIntent = classification.intent;
+
+    if (classification.failed) {
+        logger.warn(
+            {
+                requestId,
+                conversationId
+            },
+            "Intent classification failed; using general intent"
+        );
+    }
+
+    logger.info(
+        {
+            requestId,
+            conversationId,
+            intent
+        },
+        "User intent classified for memory retrieval"
+    );
+
+    // Step 2: Retrieve recent conversation history.
     const conversationHistory = await Message.find({
         conversationId
     })
@@ -228,23 +261,46 @@ async function prepareConversationContext(
 
     conversationHistory.reverse();
 
+    // Step 3: Retrieve Qdrant memories only for memory intent.
     let relevantMemories: Awaited<
         ReturnType<typeof retrieveRelevantMemories>
     > = [];
 
-    try {
-        relevantMemories = await retrieveRelevantMemories({
-            userId,
-            query: content,
-            limit: MEMORY_LIMIT
-        });
-    } catch (error) {
-        logger.error(
-            { err: error, userId, conversationId },
-            "Qdrant memory retrieval failed"
+    if (intent === "memory") {
+
+        try {
+            relevantMemories = await retrieveRelevantMemories({
+                userId,
+                query: content,
+                limit: MEMORY_LIMIT
+            });
+
+        } catch (error) {
+
+            logger.error(
+                {
+                    err: error,
+                    userId,
+                    conversationId,
+                    requestId
+                },
+                "Qdrant memory retrieval failed"
+            );
+        }
+
+    } else {
+
+        logger.info(
+            {
+                requestId,
+                conversationId,
+                intent
+            },
+            "Qdrant memory retrieval skipped for current intent"
         );
     }
 
+    // Step 4: Remove memories already present in recent history.
     const recentMessageIds = new Set(
         conversationHistory.map((message) => message._id.toString())
     );
@@ -253,6 +309,7 @@ async function prepareConversationContext(
         (memory) => !recentMessageIds.has(memory.messageId)
     );
 
+    // Step 5: Build the final context.
     const context = buildConversationContext(
         conversationHistory,
         relevantMemories,
@@ -261,7 +318,9 @@ async function prepareConversationContext(
 
     logger.info(
         {
+            requestId,
             conversationId,
+            intent,
             recentMessagesSelected: context.messagesSelected,
             memoriesRetrieved: relevantMemories.length,
             memoriesSelected: context.memoriesSelected,
@@ -271,7 +330,10 @@ async function prepareConversationContext(
         "Conversation context prepared"
     );
 
-    return context;
+    return {
+        ...context,
+        intent
+    };
 }
 
 
@@ -343,6 +405,7 @@ async function saveAssistantResponse(
         { $set: { updatedAt: new Date() } }
     );
 
+    // Invalidate conversation-related Redis caches.
     try {
         await redis.del(
             `conversations:${userId}`,
@@ -359,6 +422,7 @@ async function saveAssistantResponse(
 }
 
 
+// Normal chat response.
 export async function sendChatMessage(
     userId: string,
     conversationId: string,
@@ -375,21 +439,40 @@ export async function sendChatMessage(
     const context = await prepareConversationContext(
         userId,
         conversationId,
-        content
+        content,
+        requestId
     );
 
     let aiResponse: string;
 
     try {
-        aiResponse = await generateAiResponse(context.messages);
+
+        // Use the existing LangGraph workflow with preclassified intent.
+        aiResponse = await runChatWorkflow(
+            context.messages,
+            requestId,
+            context.intent
+        );
+
     } catch (error) {
+
         logger.error(
-            { err: error, userId, conversationId, requestId },
+            {
+                err: error,
+                userId,
+                conversationId,
+                requestId,
+                intent: context.intent
+            },
             "AI Response generation failed"
         );
 
+        if (error instanceof AppError) {
+            throw error;
+        }
+
         throw new AppError(
-            "AI service is temporary unavailable",
+            "AI service is temporarily unavailable",
             503
         );
     }
@@ -409,6 +492,7 @@ export async function sendChatMessage(
 }
 
 
+// Streaming chat response.
 export async function* streamChatMessage(
     userId: string,
     conversationId: string,
@@ -423,19 +507,41 @@ export async function* streamChatMessage(
         content
     );
 
-    // Step 2: Prepare conversation history and relevant memory.
+    // Step 2: Prepare conversation history and intent-aware memory.
     const context = await prepareConversationContext(
         userId,
         conversationId,
-        content
+        content,
+        requestId
     );
 
     let fullResponse = "";
 
-    // Step 3: Generate and stream the AI response.
+    // Step 3: Add the same intent guidance used by LangGraph.
+    const intentInstruction =
+        context.intent === "memory"
+            ? "The user is asking about previously shared information. " +
+              "Use the available conversation context and retrieved memories. " +
+              "Do not invent personal facts. If the information is unavailable, " +
+              "clearly say that you do not have enough information."
+
+            : context.intent === "conversation"
+                ? "The user is asking about the current conversation. " +
+                  "Use the available conversation history and summary. " +
+                  "Preserve important details and do not invent previous discussions."
+
+                : "Answer the user's question clearly and directly. " +
+                  "Use relevant context when necessary.";
+
+    const streamingMessages = [
+        ...context.messages,
+        new SystemMessage(intentInstruction)
+    ];
+
+    // Step 4: Generate and stream the AI response.
     try {
 
-        const stream = await streamAiResponse(context.messages);
+        const stream = await streamAiResponse(streamingMessages);
 
         for await (const chunk of stream) {
 
@@ -465,7 +571,8 @@ export async function* streamChatMessage(
                 err: error,
                 userId,
                 conversationId,
-                requestId
+                requestId,
+                intent: context.intent
             },
             "Streaming AI response generation failed"
         );
@@ -476,7 +583,7 @@ export async function* streamChatMessage(
         );
     }
 
-    // Step 4: Ensure the model generated a usable response.
+    // Step 5: Ensure the model generated a usable response.
     if (!fullResponse.trim()) {
 
         logger.error(
@@ -494,7 +601,7 @@ export async function* streamChatMessage(
         );
     }
 
-    // Step 5: Persist the completed assistant response.
+    // Step 6: Persist the completed assistant response.
     try {
 
         await saveAssistantResponse(

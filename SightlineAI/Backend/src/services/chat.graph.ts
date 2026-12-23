@@ -17,8 +17,11 @@ import { generateAiResponse } from "./ai.service.js";
 import { AppError } from "../utils/AppError.js";
 import { logger } from "../utils/logger.js";
 
+import {
+    classifyChatIntent,
+    type ChatIntent
+} from "./intent.service.js";
 
-type ChatIntent = "general" | "memory" | "conversation";
 
 const MAX_GENERATION_ATTEMPTS = 2;
 
@@ -65,10 +68,16 @@ const ChatWorkflowState = Annotation.Root({
 
     requestId: Annotation<string>(),
 
-    // NEW: Stores the classified user intent.
+    // Stores the classified user intent.
     intent: Annotation<ChatIntent>({
         value: (_current, update) => update,
         default: () => "general"
+    }),
+
+    // Indicates whether intent was already classified.
+    intentClassified: Annotation<boolean>({
+        value: (_current, update) => update,
+        default: () => false
     }),
 
     response: Annotation<string>({
@@ -93,76 +102,47 @@ async function classifyIntentNode(
     state: typeof ChatWorkflowState.State
 ) {
 
-    const userQuery = getLatestUserQuery(state.messages);
-
-    try {
-
-        const classification = await generateAiResponse([
-
-            new SystemMessage(
-                `You are an intent classification system.
-
-Classify the user's latest query into exactly one category:
-
-general:
-For ordinary questions, explanations, coding help,
-technical questions and general knowledge.
-
-memory:
-When the user asks about their previously shared personal
-information, preferences, goals, experiences or facts.
-
-conversation:
-When the user asks to summarize, explain, review or
-continue the discussion in the current conversation.
-
-Rules:
-- Select only one category.
-- Return only one word.
-- Allowed outputs: general, memory, conversation.`
-            ),
-
-            new HumanMessage(userQuery)
-
-        ]);
-
-        const normalizedIntent = classification
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z]/g, "");
-
-        const validIntent: ChatIntent =
-            normalizedIntent === "memory" ||
-            normalizedIntent === "conversation"
-                ? normalizedIntent
-                : "general";
+    // Reuse an intent already classified by chat.service.ts.
+    if (state.intentClassified) {
 
         logger.info(
             {
                 requestId: state.requestId,
-                intent: validIntent
+                intent: state.intent
             },
-            "User intent classified"
+            "Reusing previously classified user intent"
         );
 
         return {
-            intent: validIntent
+            intent: state.intent
         };
+    }
 
-    } catch (error) {
+    const userQuery = getLatestUserQuery(state.messages);
 
+    const result = await classifyChatIntent(userQuery);
+
+    if (result.failed) {
         logger.warn(
             {
-                err: error,
                 requestId: state.requestId
             },
             "Intent classification failed; using general intent"
         );
-
-        return {
-            intent: "general" as ChatIntent
-        };
     }
+
+    logger.info(
+        {
+            requestId: state.requestId,
+            intent: result.intent
+        },
+        "User intent classified"
+    );
+
+    return {
+        intent: result.intent,
+        intentClassified: true
+    };
 }
 
 
@@ -358,12 +338,20 @@ const chatWorkflow = new StateGraph(ChatWorkflowState)
 // Public workflow function.
 export async function runChatWorkflow(
     messages: BaseMessage[],
-    requestId: string
+    requestId: string,
+    intent?: ChatIntent
 ): Promise<string> {
 
     const result = await chatWorkflow.invoke({
         messages,
-        requestId
+        requestId,
+
+        ...(intent
+            ? {
+                intent,
+                intentClassified: true
+            }
+            : {})
     });
 
     if (!result.isValid || !result.response.trim()) {
