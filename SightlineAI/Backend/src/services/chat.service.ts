@@ -7,6 +7,7 @@ import { redis } from "../config/redis.js";
 
 import {
     generateConversationSummary,
+    generateAiResponse,
     streamAiResponse
 } from "./ai.service.js";
 
@@ -42,6 +43,9 @@ const RECENT_MESSAGE_LIMIT = 100;
 const MEMORY_LIMIT = 5;
 
 const SUMMARY_MESSAGE_THRESHOLD = 20;
+
+const DEFAULT_CONVERSATION_TITLE = "New Conversation";
+const MAX_CONVERSATION_TITLE_LENGTH = 80;
 
 
 function estimateTokens(text: string): number {
@@ -211,6 +215,111 @@ async function updateConversationSummary(
 }
 
 
+// Generate a title only for the first user message.
+async function generateFirstConversationTitle(
+    userId: string,
+    conversationId: string,
+    firstUserMessage: string,
+    requestId?: string
+): Promise<void> {
+
+    try {
+
+        // Only the first user message can trigger automatic title generation.
+        const userMessageCount = await Message.countDocuments({
+            conversationId,
+            role: "user"
+        });
+
+        if (userMessageCount !== 1) {
+            return;
+        }
+
+        // Do not overwrite a title that has already been manually changed.
+        const conversation = await Conversation.findOne({
+            _id: conversationId,
+            userId
+        })
+            .select("title")
+            .lean();
+
+        if (
+            !conversation ||
+            conversation.title !== DEFAULT_CONVERSATION_TITLE
+        ) {
+            return;
+        }
+
+        const generatedTitle = await generateAiResponse([
+            new SystemMessage(
+                `You generate short titles for AI chat conversations.
+
+Create a clear and meaningful title based only on the user's message.
+
+Rules:
+- Use 3 to 6 words.
+- Keep the title concise and descriptive.
+- Preserve the language of the user's message.
+- Do not include quotation marks.
+- Do not include explanations, prefixes, or markdown.
+- Return only the title.`
+            ),
+            new HumanMessage(firstUserMessage)
+        ]);
+
+        const cleanedTitle = generatedTitle
+            .trim()
+            .replace(/^["'`]+|["'`]+$/g, "")
+            .replace(/\s+/g, " ")
+            .slice(0, MAX_CONVERSATION_TITLE_LENGTH)
+            .trim();
+
+        if (!cleanedTitle) {
+            return;
+        }
+
+        // Conditional update protects manually renamed conversations.
+        const updateResult = await Conversation.updateOne(
+            {
+                _id: conversationId,
+                userId,
+                title: DEFAULT_CONVERSATION_TITLE
+            },
+            {
+                $set: {
+                    title: cleanedTitle
+                }
+            }
+        );
+
+        if (updateResult.modifiedCount > 0) {
+            logger.info(
+                {
+                    userId,
+                    conversationId,
+                    requestId,
+                    generatedTitle: cleanedTitle
+                },
+                "Conversation title generated successfully"
+            );
+        }
+
+    } catch (error) {
+
+        // Title generation must never fail the actual chat response.
+        logger.error(
+            {
+                err: error,
+                userId,
+                conversationId,
+                requestId
+            },
+            "Automatic conversation title generation failed"
+        );
+    }
+}
+
+
 // Prepare conversation history and intent-aware memories.
 async function prepareConversationContext(
     userId: string,
@@ -350,6 +459,14 @@ async function saveAssistantResponse(
         role: "assistant",
         content: assistantContent
     });
+
+    // Generate a title from the first user message.
+    await generateFirstConversationTitle(
+        userId,
+        conversationId,
+        userMessage.content,
+        requestId
+    );
 
     try {
         await updateConversationSummary(conversationId, userId);

@@ -25,7 +25,6 @@ interface SendMessageResponse {
     assistantMessage: ChatMessage;
 }
 
-// Fetch all conversations belonging to the logged-in user.
 export async function getConversations(): Promise<Conversation[]> {
     const response = await api.get<ApiResponse<Conversation[]>>(
         "/conversations"
@@ -34,7 +33,6 @@ export async function getConversations(): Promise<Conversation[]> {
     return response.data.data;
 }
 
-// Create a new conversation.
 export async function createConversation(): Promise<Conversation> {
     const response = await api.post<ApiResponse<Conversation>>(
         "/conversations"
@@ -43,7 +41,6 @@ export async function createConversation(): Promise<Conversation> {
     return response.data.data;
 }
 
-// Fetch messages of a particular conversation.
 export async function getConversationMessages(
     conversationId: string
 ): Promise<ChatMessage[]> {
@@ -54,15 +51,34 @@ export async function getConversationMessages(
     return response.data.data;
 }
 
-// Send a message and receive the AI response.
 export async function sendMessage(
     conversationId: string,
     content: string
 ): Promise<SendMessageResponse> {
-    const response = await api.post<ApiResponse<SendMessageResponse>>(
+    const response = await api.post<SendMessageResponse>(
         `/conversations/${conversationId}/messages`,
         { content }
     );
 
+    return response.data;
+}
+
+// Rename conversation.
+export async function updateConversationTitle(
+    conversationId: string,
+    title: string
+): Promise<Conversation> {
+    const response = await api.patch<ApiResponse<Conversation>>(
+        `/conversations/${conversationId}`,
+        { title }
+    );
+
     return response.data.data;
+}
+
+// Delete conversation.
+export async function removeConversation(
+    conversationId: string
+): Promise<void> {
+    await api.delete(`/conversations/${conversationId}`);
 }

@@ -148,7 +148,7 @@ function AuthProvider({ children }: AuthProviderProps) {
             setToken(savedToken);
 
             try {
-                const response = await api.get("/auth/me");
+                const response = await api.get("/auth/getMe");
                 const responseData = getResponseData(response);
                 const currentUser = extractUser(responseData);
 

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -11,10 +12,12 @@ import {
     getConversations,
     createConversation,
     getConversationMessages,
+    sendMessage,
+    updateConversationTitle,
+    removeConversation,
     type Conversation,
     type ChatMessage,
 } from "../../services/conversation.service";
-
 
 function Dashboard() {
     const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -28,9 +31,11 @@ function Dashboard() {
 
     const [messagesLoading, setMessagesLoading] = useState(false);
     const [creatingConversation, setCreatingConversation] = useState(false);
+    const [isSending, setIsSending] = useState(false);
 
     const [error, setError] = useState("");
 
+    const messagesEndRef = useRef<HTMLDivElement>(null);
 
     // Load conversations when Dashboard mounts.
     const loadConversations = useCallback(async () => {
@@ -48,14 +53,23 @@ function Dashboard() {
         }
     }, []);
 
-
     useEffect(() => {
         loadConversations();
     }, [loadConversations]);
 
+    // Automatically scroll to the latest message.
+    useEffect(() => {
+        messagesEndRef.current?.scrollIntoView({
+            behavior: "smooth",
+        });
+    }, [messages, isSending]);
 
     // Create a new conversation.
     async function handleNewChat() {
+        if (isSending || creatingConversation) {
+            return;
+        }
+
         try {
             setCreatingConversation(true);
             setError("");
@@ -76,10 +90,13 @@ function Dashboard() {
         }
     }
 
-
     // Select a conversation and load its messages.
     async function handleSelectConversation(conversationId: string) {
-        if (conversationId === activeConversationId) {
+        if (
+            conversationId === activeConversationId ||
+            isSending ||
+            messagesLoading
+        ) {
             return;
         }
 
@@ -100,9 +117,152 @@ function Dashboard() {
         }
     }
 
+    // Send a message and receive the AI response.
+    async function handleSendMessage(content: string): Promise<void> {
+        let conversationId = activeConversationId;
+
+        try {
+            setError("");
+            setIsSending(true);
+
+            // Create a conversation automatically if none is active.
+            if (!conversationId) {
+                const conversation = await createConversation();
+
+                conversationId = conversation._id;
+
+                setConversations((previous) => [
+                    conversation,
+                    ...previous,
+                ]);
+
+                setActiveConversationId(conversationId);
+            }
+
+            // Display the user's message immediately.
+            const temporaryId = `temp-${Date.now()}`;
+
+            const optimisticMessage: ChatMessage = {
+                _id: temporaryId,
+                conversationId,
+                role: "user",
+                content,
+                createdAt: new Date().toISOString(),
+            };
+
+            setMessages((previous) => [
+                ...previous,
+                optimisticMessage,
+            ]);
+
+            // Call the backend chat API.
+            const response = await sendMessage(conversationId, content);
+
+            if (
+                !response ||
+                !response.userMessage ||
+                !response.assistantMessage
+            ) {
+                throw new Error("Invalid response received from chat API");
+            }
+
+            setMessages((previous) => [
+                ...previous.filter(
+                    (message) => message._id !== temporaryId
+                ),
+                response.userMessage,
+                response.assistantMessage,
+            ]);
+
+            // Refresh sidebar conversation list.
+            try {
+                const updatedConversations = await getConversations();
+                setConversations(updatedConversations);
+            } catch {
+                // The chat response is already received.
+                // A sidebar refresh failure should not affect it.
+            }
+        } catch (error) {
+            console.error("Chat request failed:", error);
+
+            setError(
+                "Unable to get a response from Sightline AI. Please try again."
+            );
+
+            // Remove the temporary message if the request failed.
+            setMessages((previous) =>
+                previous.filter(
+                    (message) => !message._id.startsWith("temp-")
+                )
+            );
+        } finally {
+            setIsSending(false);
+        }
+    }
+
+    // Rename a conversation and update the sidebar.
+    async function handleRenameConversation(
+        conversationId: string,
+        title: string
+    ): Promise<void> {
+        setError("");
+
+        try {
+            const updatedConversation = await updateConversationTitle(
+                conversationId,
+                title
+            );
+
+            setConversations((previous) =>
+                previous.map((conversation) =>
+                    conversation._id === conversationId
+                        ? updatedConversation
+                        : conversation
+                )
+            );
+        } catch (error) {
+            console.error("Conversation rename failed:", error);
+            throw error;
+        }
+    }
+
+    // Delete a conversation and its messages.
+    async function handleDeleteConversation(
+        conversationId: string
+    ): Promise<void> {
+        const confirmed = window.confirm(
+            "Are you sure you want to delete this conversation? This action cannot be undone."
+        );
+
+        if (!confirmed) {
+            return;
+        }
+
+        setError("");
+
+        try {
+            await removeConversation(conversationId);
+
+            setConversations((previous) =>
+                previous.filter(
+                    (conversation) => conversation._id !== conversationId
+                )
+            );
+
+            // Reset the chat screen if the deleted conversation was active.
+            if (activeConversationId === conversationId) {
+                setActiveConversationId(null);
+                setMessages([]);
+                setMessagesLoading(false);
+            }
+        } catch (error) {
+            console.error("Conversation deletion failed:", error);
+            setError("Unable to delete this conversation. Please try again.");
+            throw error;
+        }
+    }
 
     const hasActiveConversation = Boolean(activeConversationId);
-
 
     return (
         <MainLayout
@@ -112,10 +272,11 @@ function Dashboard() {
             creatingConversation={creatingConversation}
             onNewChat={handleNewChat}
             onSelectConversation={handleSelectConversation}
+            onRenameConversation={handleRenameConversation}
+            onDeleteConversation={handleDeleteConversation}
         >
             <ChatHeader />
 
-            {/* Chat Content */}
             <div className="flex min-h-0 flex-1 flex-col">
 
                 {error && (
@@ -144,6 +305,7 @@ function Dashboard() {
                                         <h2 className="text-lg font-medium text-zinc-300">
                                             Start a conversation
                                         </h2>
+
                                         <p className="mt-2 text-sm text-zinc-500">
                                             Send a message to begin chatting with Sightline AI.
                                         </p>
@@ -176,11 +338,25 @@ function Dashboard() {
                                 ))
                             )}
 
+                            {isSending && (
+                                <div className="flex justify-start">
+                                    <div className="rounded-2xl px-4 py-3 text-sm text-zinc-400">
+                                        <span className="animate-pulse">
+                                            Sightline AI is thinking...
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div ref={messagesEndRef} />
                         </div>
                     </div>
                 )}
 
-                <ChatInput />
+                <ChatInput
+                    onSend={handleSendMessage}
+                    isLoading={isSending || messagesLoading}
+                />
 
                 <footer className="pb-5 text-center text-[11px] text-zinc-700">
                     Sightline AI · Built for intelligent conversations
