@@ -72,6 +72,7 @@ function getResponseData(response: unknown): Record<string, unknown> {
     return {};
 }
 
+
 function extractUser(data: Record<string, unknown>): AuthUser | null {
     const userData = (
         data.user && typeof data.user === "object"
@@ -79,7 +80,10 @@ function extractUser(data: Record<string, unknown>): AuthUser | null {
             : data
     ) as Record<string, unknown>;
 
-    const id = userData._id ?? userData.id;
+    const id =
+        userData._id ??
+        userData.id ??
+        (typeof data.user === "string" ? data.user : undefined);
 
     if (
         typeof id !== "string" ||
@@ -99,6 +103,7 @@ function extractUser(data: Record<string, unknown>): AuthUser | null {
                 : "user",
     };
 }
+
 
 function AuthProvider({ children }: AuthProviderProps) {
     const [user, setUser] = useState<AuthUser | null>(null);

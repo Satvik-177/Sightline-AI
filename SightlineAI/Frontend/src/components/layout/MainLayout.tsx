@@ -1,19 +1,43 @@
-
 import type { ReactNode } from "react";
+
 import Sidebar from "./Sidebar";
+import type { Conversation } from "../../services/conversation.service";
 
 interface MainLayoutProps {
     children: ReactNode;
+    conversations: Conversation[];
+    activeConversationId: string | null;
+    conversationsLoading: boolean;
+    creatingConversation: boolean;
+    onNewChat: () => void;
+    onSelectConversation: (conversationId: string) => void;
 }
 
-function MainLayout({ children }: MainLayoutProps) {
+function MainLayout({
+    children,
+    conversations,
+    activeConversationId,
+    conversationsLoading,
+    creatingConversation,
+    onNewChat,
+    onSelectConversation,
+}: MainLayoutProps) {
     return (
         <div className="flex min-h-screen bg-[#09090b] text-zinc-100">
-            <Sidebar />
+
+            <Sidebar
+                conversations={conversations}
+                activeConversationId={activeConversationId}
+                conversationsLoading={conversationsLoading}
+                creatingConversation={creatingConversation}
+                onNewChat={onNewChat}
+                onSelectConversation={onSelectConversation}
+            />
 
             <main className="flex min-h-screen min-w-0 flex-1 flex-col">
                 {children}
             </main>
+
         </div>
     );
 }
