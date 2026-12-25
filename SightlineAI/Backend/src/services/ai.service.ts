@@ -1,3 +1,4 @@
+
 import { env } from "../config/env.js";
 import { ChatGroq } from "@langchain/groq";
 import type { McpTools } from "./mcp.service.js";
@@ -42,24 +43,31 @@ export async function generateAiResponse(
     return extractText(response.content);
 }
 
+
 // Invoke Groq with MCP tools bound to the model.
 export async function generateAiResponseWithTools(
-    messages:BaseMessage[],
-    tools:McpTools
-){
+    messages: BaseMessage[],
+    tools: McpTools
+) {
 
-    const modelWithTools = model.bindTools(tools)
+    const modelWithTools = model.bindTools(tools);
 
-    return modelWithTools.invoke(messages)
+    return modelWithTools.invoke(messages);
 
 }
 
-// Streaming AI response
+
+// Streaming AI response with cancellation support.
 export async function streamAiResponse(
-    messages: BaseMessage[]
+    messages: BaseMessage[],
+    signal?: AbortSignal
 ) {
 
-    return model.stream(messages);
+    return model.stream(
+        messages,
+        signal ? { signal } : undefined
+    );
+
 }
 
 

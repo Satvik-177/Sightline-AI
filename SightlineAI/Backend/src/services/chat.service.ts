@@ -53,12 +53,21 @@ function estimateTokens(text: string): number {
 }
 
 
+// Throw when the client has cancelled the active generation.
+function throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+        const error = new Error("Chat generation was cancelled.");
+        error.name = "AbortError";
+        throw error;
+    }
+}
+
+
 function buildConversationContext(
     history: any[],
     memories: Awaited<ReturnType<typeof retrieveRelevantMemories>>,
     conversationSummary: string
 ) {
-
     let systemPrompt = SYSTEM_PROMPT;
 
     if (conversationSummary) {
@@ -140,7 +149,6 @@ async function updateConversationSummary(
     conversationId: string,
     userId: string
 ) {
-
     const conversation = await Conversation.findOne({
         _id: conversationId,
         userId
@@ -215,27 +223,30 @@ async function updateConversationSummary(
 }
 
 
-// Generate a title only for the first user message.
+// Generate a title based on the first user message.
 async function generateFirstConversationTitle(
     userId: string,
     conversationId: string,
+    firstUserMessageId: string,
     firstUserMessage: string,
     requestId?: string
 ): Promise<void> {
-
     try {
-
-        // Only the first user message can trigger automatic title generation.
-        const userMessageCount = await Message.countDocuments({
+        const earliestUserMessage = await Message.findOne({
             conversationId,
             role: "user"
-        });
+        })
+            .sort({ createdAt: 1, _id: 1 })
+            .select("_id")
+            .lean();
 
-        if (userMessageCount !== 1) {
+        if (
+            !earliestUserMessage ||
+            earliestUserMessage._id.toString() !== firstUserMessageId
+        ) {
             return;
         }
 
-        // Do not overwrite a title that has already been manually changed.
         const conversation = await Conversation.findOne({
             _id: conversationId,
             userId
@@ -269,7 +280,7 @@ Rules:
 
         const cleanedTitle = generatedTitle
             .trim()
-            .replace(/^["'`]+|["'`]+$/g, "")
+            .replace(/^["'\`]+|["'\`]+$/g, "")
             .replace(/\s+/g, " ")
             .slice(0, MAX_CONVERSATION_TITLE_LENGTH)
             .trim();
@@ -278,7 +289,6 @@ Rules:
             return;
         }
 
-        // Conditional update protects manually renamed conversations.
         const updateResult = await Conversation.updateOne(
             {
                 _id: conversationId,
@@ -302,11 +312,22 @@ Rules:
                 },
                 "Conversation title generated successfully"
             );
+
+            try {
+                await redis.del(`conversations:${userId}`);
+            } catch (error) {
+                logger.error(
+                    {
+                        err: error,
+                        userId,
+                        conversationId,
+                        requestId
+                    },
+                    "Conversation cache invalidation failed after title generation"
+                );
+            }
         }
-
     } catch (error) {
-
-        // Title generation must never fail the actual chat response.
         logger.error(
             {
                 err: error,
@@ -321,13 +342,15 @@ Rules:
 
 
 // Prepare conversation history and intent-aware memories.
+// excludeMessageId is used during regeneration so the old assistant
+// response does not become part of the new model context.
 async function prepareConversationContext(
     userId: string,
     conversationId: string,
     content: string,
-    requestId: string
+    requestId: string,
+    excludeMessageId?: string
 ) {
-
     const conversation = await Conversation.findOne({
         _id: conversationId,
         userId
@@ -337,7 +360,6 @@ async function prepareConversationContext(
         throw new AppError("Conversation not found", 404);
     }
 
-    // Step 1: Classify the user's intent.
     const classification = await classifyChatIntent(content);
 
     const intent: ChatIntent = classification.intent;
@@ -361,31 +383,34 @@ async function prepareConversationContext(
         "User intent classified for memory retrieval"
     );
 
-    // Step 2: Retrieve recent conversation history.
-    const conversationHistory = await Message.find({
+    const historyQuery: Record<string, any> = {
         conversationId
-    })
+    };
+
+    if (excludeMessageId) {
+        historyQuery._id = {
+            $ne: excludeMessageId
+        };
+    }
+
+    const conversationHistory = await Message.find(historyQuery)
         .sort({ createdAt: -1, _id: -1 })
         .limit(RECENT_MESSAGE_LIMIT);
 
     conversationHistory.reverse();
 
-    // Step 3: Retrieve Qdrant memories only for memory intent.
     let relevantMemories: Awaited<
         ReturnType<typeof retrieveRelevantMemories>
     > = [];
 
     if (intent === "memory") {
-
         try {
             relevantMemories = await retrieveRelevantMemories({
                 userId,
                 query: content,
                 limit: MEMORY_LIMIT
             });
-
         } catch (error) {
-
             logger.error(
                 {
                     err: error,
@@ -396,9 +421,7 @@ async function prepareConversationContext(
                 "Qdrant memory retrieval failed"
             );
         }
-
     } else {
-
         logger.info(
             {
                 requestId,
@@ -409,7 +432,6 @@ async function prepareConversationContext(
         );
     }
 
-    // Step 4: Remove memories already present in recent history.
     const recentMessageIds = new Set(
         conversationHistory.map((message) => message._id.toString())
     );
@@ -418,11 +440,21 @@ async function prepareConversationContext(
         (memory) => !recentMessageIds.has(memory.messageId)
     );
 
-    // Step 5: Build the final context.
+    // If the message being regenerated was already included in the
+    // summary, do not feed that old response back into the model.
+    const summaryContainsExcludedMessage =
+        Boolean(
+            excludeMessageId &&
+            conversation.summaryThroughMessageId?.toString() ===
+                excludeMessageId
+        );
+
     const context = buildConversationContext(
         conversationHistory,
         relevantMemories,
-        conversation.summary ?? ""
+        summaryContainsExcludedMessage
+            ? ""
+            : conversation.summary ?? ""
     );
 
     logger.info(
@@ -453,20 +485,11 @@ async function saveAssistantResponse(
     assistantContent: string,
     requestId?: string
 ) {
-
     const assistantMessage = await Message.create({
         conversationId,
         role: "assistant",
         content: assistantContent
     });
-
-    // Generate a title from the first user message.
-    await generateFirstConversationTitle(
-        userId,
-        conversationId,
-        userMessage.content,
-        requestId
-    );
 
     try {
         await updateConversationSummary(conversationId, userId);
@@ -477,7 +500,6 @@ async function saveAssistantResponse(
         );
     }
 
-    // Enqueue embedding jobs for background processing.
     const embeddingJobs = await Promise.allSettled([
         addEmbeddingJob({
             userId,
@@ -522,7 +544,6 @@ async function saveAssistantResponse(
         { $set: { updatedAt: new Date() } }
     );
 
-    // Invalidate conversation-related Redis caches.
     try {
         await redis.del(
             `conversations:${userId}`,
@@ -546,11 +567,18 @@ export async function sendChatMessage(
     content: string,
     requestId: string
 ) {
-
     const userMessage = await saveUserMessage(
         userId,
         conversationId,
         content
+    );
+
+    void generateFirstConversationTitle(
+        userId,
+        conversationId,
+        userMessage._id.toString(),
+        userMessage.content,
+        requestId
     );
 
     const context = await prepareConversationContext(
@@ -563,16 +591,12 @@ export async function sendChatMessage(
     let aiResponse: string;
 
     try {
-
-        // Use the existing LangGraph workflow with preclassified intent.
         aiResponse = await runChatWorkflow(
             context.messages,
             requestId,
             context.intent
         );
-
     } catch (error) {
-
         logger.error(
             {
                 err: error,
@@ -609,22 +633,28 @@ export async function sendChatMessage(
 }
 
 
-// Streaming chat response.
+// Streaming chat response with cancellation support.
 export async function* streamChatMessage(
     userId: string,
     conversationId: string,
     content: string,
-    requestId: string
+    requestId: string,
+    signal?: AbortSignal
 ): AsyncGenerator<string> {
-
-    // Step 1: Persist the incoming user message.
     const userMessage = await saveUserMessage(
         userId,
         conversationId,
         content
     );
 
-    // Step 2: Prepare conversation history and intent-aware memory.
+    void generateFirstConversationTitle(
+        userId,
+        conversationId,
+        userMessage._id.toString(),
+        userMessage.content,
+        requestId
+    );
+
     const context = await prepareConversationContext(
         userId,
         conversationId,
@@ -632,9 +662,10 @@ export async function* streamChatMessage(
         requestId
     );
 
+    throwIfAborted(signal);
+
     let fullResponse = "";
 
-    // Step 3: Add the same intent guidance used by LangGraph.
     const intentInstruction =
         context.intent === "memory"
             ? "The user is asking about previously shared information. " +
@@ -655,12 +686,16 @@ export async function* streamChatMessage(
         new SystemMessage(intentInstruction)
     ];
 
-    // Step 4: Generate and stream the AI response.
     try {
+        throwIfAborted(signal);
 
-        const stream = await streamAiResponse(streamingMessages);
+        const stream = await streamAiResponse(
+            streamingMessages,
+            signal
+        );
 
         for await (const chunk of stream) {
+            throwIfAborted(signal);
 
             const chunkText =
                 typeof chunk.content === "string"
@@ -680,8 +715,22 @@ export async function* streamChatMessage(
 
             yield chunkText;
         }
-
     } catch (error) {
+        if (
+            signal?.aborted ||
+            (error instanceof Error && error.name === "AbortError")
+        ) {
+            logger.info(
+                {
+                    userId,
+                    conversationId,
+                    requestId
+                },
+                "Streaming response cancelled by client"
+            );
+
+            return;
+        }
 
         logger.error(
             {
@@ -700,9 +749,9 @@ export async function* streamChatMessage(
         );
     }
 
-    // Step 5: Ensure the model generated a usable response.
-    if (!fullResponse.trim()) {
+    throwIfAborted(signal);
 
+    if (!fullResponse.trim()) {
         logger.error(
             {
                 userId,
@@ -718,8 +767,8 @@ export async function* streamChatMessage(
         );
     }
 
-    // Step 6: Persist the completed assistant response.
     try {
+        throwIfAborted(signal);
 
         await saveAssistantResponse(
             userId,
@@ -728,8 +777,22 @@ export async function* streamChatMessage(
             fullResponse,
             requestId
         );
-
     } catch (error) {
+        if (
+            signal?.aborted ||
+            (error instanceof Error && error.name === "AbortError")
+        ) {
+            logger.info(
+                {
+                    userId,
+                    conversationId,
+                    requestId
+                },
+                "Assistant response persistence skipped after cancellation"
+            );
+
+            return;
+        }
 
         logger.error(
             {
@@ -744,4 +807,301 @@ export async function* streamChatMessage(
 
         throw error;
     }
+}
+
+
+// Regenerate the latest assistant response.
+// The existing assistant document is updated only after the new
+// response has been generated completely.
+export async function* streamRegenerateChatMessage(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    requestId: string,
+    signal?: AbortSignal
+): AsyncGenerator<string> {
+    const conversation = await Conversation.findOne({
+        _id: conversationId,
+        userId
+    });
+
+    if (!conversation) {
+        throw new AppError("Conversation not found", 404);
+    }
+
+    const recentMessages = await Message.find({
+        conversationId
+    })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(RECENT_MESSAGE_LIMIT);
+
+    recentMessages.reverse();
+
+    const targetIndex = recentMessages.findIndex(
+        (message) => message._id.toString() === messageId
+    );
+
+    if (targetIndex === -1) {
+        throw new AppError("Assistant message not found", 404);
+    }
+
+    // TypeScript cannot guarantee that an array index returns an item,
+    // even after checking the index. Explicitly guard against undefined.
+    const assistantMessage = recentMessages[targetIndex];
+
+    if (!assistantMessage) {
+        throw new AppError("Assistant message not found", 404);
+    }
+
+    if (assistantMessage.role !== "assistant") {
+        throw new AppError("Only assistant messages can be regenerated", 400);
+    }
+
+    if (targetIndex !== recentMessages.length - 1) {
+        throw new AppError(
+            "Only the latest assistant response can be regenerated",
+            400
+        );
+    }
+
+    let userMessage: any = null;
+
+    for (let index = targetIndex - 1; index >= 0; index--) {
+    const previousMessage = recentMessages[index];
+
+    if (!previousMessage) {
+        continue;
+    }
+
+    if (previousMessage.role === "user") {
+        userMessage = previousMessage;
+        break;
+    }
+}
+
+    if (!userMessage) {
+        throw new AppError(
+            "The original user message could not be found",
+            400
+        );
+    }
+
+    throwIfAborted(signal);
+
+    const context = await prepareConversationContext(
+        userId,
+        conversationId,
+        userMessage.content,
+        requestId,
+        messageId
+    );
+
+    throwIfAborted(signal);
+
+    let fullResponse = "";
+
+    const intentInstruction =
+        context.intent === "memory"
+            ? "The user is asking about previously shared information. " +
+              "Use the available conversation context and retrieved memories. " +
+              "Do not invent personal facts. If the information is unavailable, " +
+              "clearly say that you do not have enough information."
+
+            : context.intent === "conversation"
+                ? "The user is asking about the current conversation. " +
+                  "Use the available conversation history and summary. " +
+                  "Preserve important details and do not invent previous discussions."
+
+                : "Answer the user's question clearly and directly. " +
+                  "Use relevant context when necessary.";
+
+    const streamingMessages = [
+        ...context.messages,
+        new SystemMessage(intentInstruction)
+    ];
+
+    try {
+        throwIfAborted(signal);
+
+        const stream = await streamAiResponse(
+            streamingMessages,
+            signal
+        );
+
+        for await (const chunk of stream) {
+            throwIfAborted(signal);
+
+            const chunkText =
+                typeof chunk.content === "string"
+                    ? chunk.content
+                    : Array.isArray(chunk.content)
+                        ? chunk.content
+                            .filter((block) => block.type === "text")
+                            .map((block) => block.text)
+                            .join("")
+                        : "";
+
+            if (!chunkText) {
+                continue;
+            }
+
+            fullResponse += chunkText;
+
+            yield chunkText;
+        }
+    } catch (error) {
+        if (
+            signal?.aborted ||
+            (error instanceof Error && error.name === "AbortError")
+        ) {
+            logger.info(
+                {
+                    userId,
+                    conversationId,
+                    messageId,
+                    requestId
+                },
+                "Response regeneration cancelled by client"
+            );
+
+            return;
+        }
+
+        logger.error(
+            {
+                err: error,
+                userId,
+                conversationId,
+                messageId,
+                requestId,
+                intent: context.intent
+            },
+            "Assistant response regeneration failed"
+        );
+
+        throw new AppError(
+            "AI service is temporarily unavailable",
+            503
+        );
+    }
+
+    throwIfAborted(signal);
+
+    if (!fullResponse.trim()) {
+        throw new AppError(
+            "AI returned an empty response",
+            502
+        );
+    }
+
+    // Keep the previous database response untouched until generation
+    // has completed successfully.
+    throwIfAborted(signal);
+
+    const oldSummaryIncludedThisMessage =
+        conversation.summaryThroughMessageId?.toString() === messageId;
+
+    assistantMessage.content = fullResponse;
+
+    await assistantMessage.save();
+
+    // If the old answer was already summarized, rebuild the summary
+    // so that the outdated answer is not retained in conversation context.
+    if (oldSummaryIncludedThisMessage) {
+        await Conversation.updateOne(
+            {
+                _id: conversationId,
+                userId
+            },
+            {
+                $set: {
+                    summary: "",
+                    summaryThroughMessageId: null
+                }
+            }
+        );
+
+        try {
+            await updateConversationSummary(
+                conversationId,
+                userId
+            );
+        } catch (error) {
+            logger.error(
+                {
+                    err: error,
+                    userId,
+                    conversationId,
+                    messageId,
+                    requestId
+                },
+                "Conversation summary rebuild failed after regeneration"
+            );
+        }
+    }
+
+    // Re-embed the updated assistant response using the same message ID.
+    try {
+        await addEmbeddingJob({
+            userId,
+            conversationId,
+            messageId: assistantMessage._id.toString(),
+            role: "assistant",
+            content: assistantMessage.content,
+            createdAt: assistantMessage.createdAt.toISOString(),
+            requestId
+        });
+    } catch (error) {
+        logger.error(
+            {
+                err: error,
+                userId,
+                conversationId,
+                messageId,
+                requestId
+            },
+            "Failed to enqueue regenerated assistant embedding"
+        );
+    }
+
+    await Conversation.updateOne(
+        {
+            _id: conversationId,
+            userId
+        },
+        {
+            $set: {
+                updatedAt: new Date()
+            }
+        }
+    );
+
+    try {
+        await redis.del(
+            `conversations:${userId}`,
+            `conversation-messages:${userId}:${conversationId}`
+        );
+    } catch (error) {
+        logger.error(
+            {
+                err: error,
+                userId,
+                conversationId,
+                messageId,
+                requestId
+            },
+            "Conversation cache invalidation failed after regeneration"
+        );
+    }
+
+    logger.info(
+        {
+            userId,
+            conversationId,
+            messageId,
+            requestId,
+            responseLength: fullResponse.length
+        },
+        "Assistant response regenerated successfully"
+    );
 }

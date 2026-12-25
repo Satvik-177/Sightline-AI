@@ -1,5 +1,5 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy, Pencil, RefreshCw } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -12,12 +12,15 @@ import {
     getConversations,
     createConversation,
     getConversationMessages,
-    sendMessage,
+    streamMessage,
+    regenerateMessage,
     updateConversationTitle,
     removeConversation,
+    prepareMessageEdit,
     type Conversation,
     type ChatMessage,
 } from "../../services/conversation.service";
+
 
 function Dashboard() {
     const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -33,9 +36,27 @@ function Dashboard() {
     const [creatingConversation, setCreatingConversation] = useState(false);
     const [isSending, setIsSending] = useState(false);
 
+    const [copiedMessageId, setCopiedMessageId] = useState<string | null>(
+        null
+    );
+
+    const [regeneratingMessageId, setRegeneratingMessageId] =
+        useState<string | null>(null);
+
+    const [editingMessage, setEditingMessage] =
+        useState<ChatMessage | null>(null);
+
     const [error, setError] = useState("");
 
-    const messagesEndRef = useRef<HTMLDivElement>(null);
+    const chatScrollRef = useRef<HTMLDivElement>(null);
+    const shouldAutoScrollRef = useRef(true);
+
+    const activeAbortControllerRef = useRef<AbortController | null>(null);
+
+    const messageContentRefs = useRef(
+        new Map<string, HTMLDivElement>()
+    );
+
 
     // Load conversations when Dashboard mounts.
     const loadConversations = useCallback(async () => {
@@ -57,12 +78,100 @@ function Dashboard() {
         loadConversations();
     }, [loadConversations]);
 
-    // Automatically scroll to the latest message.
+
+    // Follow new content only when the user is near the bottom.
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({
-            behavior: "smooth",
-        });
-    }, [messages, isSending]);
+        const container = chatScrollRef.current;
+
+        if (!container || !shouldAutoScrollRef.current) {
+            return;
+        }
+
+        container.scrollTop = container.scrollHeight;
+    }, [messages, isSending, messagesLoading]);
+
+
+    // Stop the active AI generation.
+    function handleStopGeneration(): void {
+        const controller = activeAbortControllerRef.current;
+
+        if (!controller || controller.signal.aborted) {
+            return;
+        }
+
+        controller.abort();
+    }
+
+
+    // Copy the rendered response with its formatting.
+    async function handleCopyMessage(messageId: string): Promise<void> {
+        const messageElement = messageContentRefs.current.get(messageId);
+
+        if (!messageElement) {
+            setError("Unable to copy this message.");
+            return;
+        }
+
+        try {
+            const htmlContent = messageElement.innerHTML;
+            const plainTextContent = messageElement.innerText;
+
+            if (
+                navigator.clipboard &&
+                typeof navigator.clipboard.write === "function" &&
+                typeof ClipboardItem !== "undefined"
+            ) {
+                const clipboardItem = new ClipboardItem({
+                    "text/html": new Blob(
+                        [htmlContent],
+                        { type: "text/html" }
+                    ),
+                    "text/plain": new Blob(
+                        [plainTextContent],
+                        { type: "text/plain" }
+                    ),
+                });
+
+                await navigator.clipboard.write([clipboardItem]);
+            } else {
+                await navigator.clipboard.writeText(plainTextContent);
+            }
+
+            setCopiedMessageId(messageId);
+
+            window.setTimeout(() => {
+                setCopiedMessageId((current) =>
+                    current === messageId ? null : current
+                );
+            }, 1500);
+        } catch (error) {
+            console.error("Message copy failed:", error);
+            setError("Unable to copy this message.");
+        }
+    }
+
+
+    // Enter edit mode for a user message.
+    function handleEditMessage(message: ChatMessage): void {
+        if (
+            isSending ||
+            messagesLoading ||
+            message.role !== "user" ||
+            message._id.startsWith("temp-")
+        ) {
+            return;
+        }
+
+        setError("");
+        setEditingMessage(message);
+    }
+
+
+    // Cancel editing without changing the conversation.
+    function handleCancelEdit(): void {
+        setEditingMessage(null);
+    }
+
 
     // Create a new conversation.
     async function handleNewChat() {
@@ -73,6 +182,7 @@ function Dashboard() {
         try {
             setCreatingConversation(true);
             setError("");
+            setEditingMessage(null);
 
             const conversation = await createConversation();
 
@@ -81,6 +191,7 @@ function Dashboard() {
                 ...previous,
             ]);
 
+            shouldAutoScrollRef.current = true;
             setActiveConversationId(conversation._id);
             setMessages([]);
         } catch {
@@ -89,6 +200,7 @@ function Dashboard() {
             setCreatingConversation(false);
         }
     }
+
 
     // Select a conversation and load its messages.
     async function handleSelectConversation(conversationId: string) {
@@ -101,6 +213,9 @@ function Dashboard() {
         }
 
         try {
+            shouldAutoScrollRef.current = true;
+
+            setEditingMessage(null);
             setActiveConversationId(conversationId);
             setMessages([]);
             setMessagesLoading(true);
@@ -117,13 +232,22 @@ function Dashboard() {
         }
     }
 
-    // Send a message and receive the AI response.
+
+    // Send a message and receive the AI response in real time.
     async function handleSendMessage(content: string): Promise<void> {
         let conversationId = activeConversationId;
+
+        const temporaryUserId = `temp-user-${Date.now()}`;
+        const temporaryAssistantId = `temp-assistant-${Date.now()}`;
+
+        const abortController = new AbortController();
+
+        activeAbortControllerRef.current = abortController;
 
         try {
             setError("");
             setIsSending(true);
+            shouldAutoScrollRef.current = true;
 
             // Create a conversation automatically if none is active.
             if (!conversationId) {
@@ -139,66 +263,249 @@ function Dashboard() {
                 setActiveConversationId(conversationId);
             }
 
-            // Display the user's message immediately.
-            const temporaryId = `temp-${Date.now()}`;
+            if (abortController.signal.aborted) {
+                return;
+            }
 
-            const optimisticMessage: ChatMessage = {
-                _id: temporaryId,
+            const optimisticUserMessage: ChatMessage = {
+                _id: temporaryUserId,
                 conversationId,
                 role: "user",
                 content,
                 createdAt: new Date().toISOString(),
             };
 
+            const optimisticAssistantMessage: ChatMessage = {
+                _id: temporaryAssistantId,
+                conversationId,
+                role: "assistant",
+                content: "",
+                createdAt: new Date().toISOString(),
+            };
+
             setMessages((previous) => [
                 ...previous,
-                optimisticMessage,
+                optimisticUserMessage,
+                optimisticAssistantMessage,
             ]);
 
-            // Call the backend chat API.
-            const response = await sendMessage(conversationId, content);
+            await streamMessage(
+                conversationId,
+                content,
+                (chunk) => {
+                    setMessages((previous) =>
+                        previous.map((message) =>
+                            message._id === temporaryAssistantId
+                                ? {
+                                      ...message,
+                                      content: message.content + chunk,
+                                  }
+                                : message
+                        )
+                    );
+                },
+                abortController.signal
+            );
 
-            if (
-                !response ||
-                !response.userMessage ||
-                !response.assistantMessage
-            ) {
-                throw new Error("Invalid response received from chat API");
-            }
+            // Load the final persisted conversation after completion.
+            const savedMessages = await getConversationMessages(
+                conversationId
+            );
 
-            setMessages((previous) => [
-                ...previous.filter(
-                    (message) => message._id !== temporaryId
-                ),
-                response.userMessage,
-                response.assistantMessage,
-            ]);
+            setMessages(savedMessages);
 
-            // Refresh sidebar conversation list.
             try {
                 const updatedConversations = await getConversations();
+
                 setConversations(updatedConversations);
             } catch {
-                // The chat response is already received.
-                // A sidebar refresh failure should not affect it.
+                // A sidebar refresh failure should not affect the chat.
             }
         } catch (error) {
-            console.error("Chat request failed:", error);
+            if (abortController.signal.aborted) {
+                setError("");
+            } else {
+                console.error("Streaming request failed:", error);
 
-            setError(
-                "Unable to get a response from Sightline AI. Please try again."
-            );
+                setError(
+                    "Unable to get a response from Sightline AI. Please try again."
+                );
 
-            // Remove the temporary message if the request failed.
-            setMessages((previous) =>
-                previous.filter(
-                    (message) => !message._id.startsWith("temp-")
-                )
-            );
+                if (conversationId) {
+                    try {
+                        const savedMessages = await getConversationMessages(
+                            conversationId
+                        );
+
+                        setMessages(savedMessages);
+                    } catch {
+                        setMessages((previous) =>
+                            previous.filter(
+                                (message) =>
+                                    message._id !== temporaryUserId &&
+                                    message._id !== temporaryAssistantId
+                            )
+                        );
+                    }
+                }
+            }
         } finally {
+            if (activeAbortControllerRef.current === abortController) {
+                activeAbortControllerRef.current = null;
+            }
+
             setIsSending(false);
         }
     }
+
+
+    // Regenerate the latest assistant response.
+    async function handleRegenerateMessage(
+        message: ChatMessage
+    ): Promise<void> {
+        const conversationId = activeConversationId;
+
+        if (
+            !conversationId ||
+            isSending ||
+            messagesLoading ||
+            message.role !== "assistant" ||
+            message._id.startsWith("temp-")
+        ) {
+            return;
+        }
+
+        const latestMessage = messages[messages.length - 1];
+
+        if (!latestMessage || latestMessage._id !== message._id) {
+            return;
+        }
+
+        const abortController = new AbortController();
+
+        activeAbortControllerRef.current = abortController;
+
+        try {
+            setError("");
+            setIsSending(true);
+            setRegeneratingMessageId(message._id);
+            shouldAutoScrollRef.current = true;
+
+            // Clear only the displayed content. The previous response
+            // remains safely stored in the database until regeneration
+            // finishes successfully.
+            setMessages((previous) =>
+                previous.map((currentMessage) =>
+                    currentMessage._id === message._id
+                        ? {
+                              ...currentMessage,
+                              content: ""
+                          }
+                        : currentMessage
+                )
+            );
+
+            await regenerateMessage(
+                conversationId,
+                message._id,
+                (chunk) => {
+                    setMessages((previous) =>
+                        previous.map((currentMessage) =>
+                            currentMessage._id === message._id
+                                ? {
+                                      ...currentMessage,
+                                      content: currentMessage.content + chunk
+                                  }
+                                : currentMessage
+                        )
+                    );
+                },
+                abortController.signal
+            );
+
+            // Load the updated persisted assistant message.
+            const savedMessages = await getConversationMessages(
+                conversationId
+            );
+
+            setMessages(savedMessages);
+        } catch (error) {
+            if (abortController.signal.aborted) {
+                setError("");
+            } else {
+                console.error("Response regeneration failed:", error);
+
+                setError(
+                    "Unable to regenerate this response. Your previous response has been preserved."
+                );
+            }
+
+            // Restore the database version. This also restores the old
+            // response when the user presses Stop during regeneration.
+            try {
+                const savedMessages = await getConversationMessages(
+                    conversationId
+                );
+
+                setMessages(savedMessages);
+            } catch (reloadError) {
+                console.error(
+                    "Unable to restore the saved assistant response:",
+                    reloadError
+                );
+            }
+        } finally {
+            if (activeAbortControllerRef.current === abortController) {
+                activeAbortControllerRef.current = null;
+            }
+
+            setRegeneratingMessageId(null);
+            setIsSending(false);
+        }
+    }
+
+
+    // If a message is being edited, truncate the old conversation
+    // and send the edited content through the existing streaming flow.
+    async function handleSubmitMessage(content: string): Promise<void> {
+        const messageToEdit = editingMessage;
+
+        if (!messageToEdit) {
+            await handleSendMessage(content);
+            return;
+        }
+
+        const conversationId = activeConversationId;
+
+        if (!conversationId) {
+            throw new Error("No active conversation to edit.");
+        }
+
+        const selectedMessageIndex = messages.findIndex(
+            (message) => message._id === messageToEdit._id
+        );
+
+        if (selectedMessageIndex === -1) {
+            setEditingMessage(null);
+            throw new Error("The message could not be found.");
+        }
+
+        setError("");
+
+        await prepareMessageEdit(
+            conversationId,
+            messageToEdit._id
+        );
+
+        setMessages((previous) =>
+            previous.slice(0, selectedMessageIndex)
+        );
+
+        setEditingMessage(null);
+
+        await handleSendMessage(content);
+    }
+
 
     // Rename a conversation and update the sidebar.
     async function handleRenameConversation(
@@ -226,6 +533,7 @@ function Dashboard() {
         }
     }
 
+
     // Delete a conversation and its messages.
     async function handleDeleteConversation(
         conversationId: string
@@ -249,18 +557,22 @@ function Dashboard() {
                 )
             );
 
-            // Reset the chat screen if the deleted conversation was active.
             if (activeConversationId === conversationId) {
                 setActiveConversationId(null);
                 setMessages([]);
                 setMessagesLoading(false);
+                setEditingMessage(null);
+                shouldAutoScrollRef.current = true;
             }
         } catch (error) {
             console.error("Conversation deletion failed:", error);
+
             setError("Unable to delete this conversation. Please try again.");
+
             throw error;
         }
     }
+
 
     const hasActiveConversation = Boolean(activeConversationId);
 
@@ -275,12 +587,13 @@ function Dashboard() {
             onRenameConversation={handleRenameConversation}
             onDeleteConversation={handleDeleteConversation}
         >
-            <ChatHeader />
+            <div className="shrink-0">
+                <ChatHeader />
+            </div>
 
-            <div className="flex min-h-0 flex-1 flex-col">
-
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {error && (
-                    <div className="mx-auto mt-4 w-full max-w-3xl px-6">
+                    <div className="mx-auto mt-4 w-full max-w-3xl shrink-0 px-6">
                         <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
                             {error}
                         </div>
@@ -288,11 +601,26 @@ function Dashboard() {
                 )}
 
                 {!hasActiveConversation ? (
-                    <WelcomeScreen />
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                        <WelcomeScreen />
+                    </div>
                 ) : (
-                    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
-                        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+                    <div
+                        ref={chatScrollRef}
+                        onScroll={(event) => {
+                            const container = event.currentTarget;
 
+                            const distanceFromBottom =
+                                container.scrollHeight -
+                                container.scrollTop -
+                                container.clientHeight;
+
+                            shouldAutoScrollRef.current =
+                                distanceFromBottom < 100;
+                        }}
+                        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-6 py-8"
+                    >
+                        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
                             {messagesLoading ? (
                                 <div className="space-y-5 py-4">
                                     <div className="ml-auto h-12 w-2/3 animate-pulse rounded-2xl bg-white/[0.06]" />
@@ -312,53 +640,176 @@ function Dashboard() {
                                     </div>
                                 </div>
                             ) : (
-                                messages.map((message) => (
-                                    <div
-                                        key={message._id}
-                                        className={`flex ${
-                                            message.role === "user"
-                                                ? "justify-end"
-                                                : "justify-start"
-                                        }`}
-                                    >
+                                messages.map((message, index) => {
+                                    const isTemporaryAssistant =
+                                        message._id.startsWith("temp-assistant-");
+
+                                    const isTemporaryUser =
+                                        message._id.startsWith("temp-user-");
+
+                                    const isAssistant =
+                                        message.role === "assistant";
+
+                                    const isUser =
+                                        message.role === "user";
+
+                                    const isCopied =
+                                        copiedMessageId === message._id;
+
+                                    const isRegenerating =
+                                        regeneratingMessageId === message._id;
+
+                                    const isLatestAssistant =
+                                        isAssistant &&
+                                        index === messages.length - 1 &&
+                                        !isTemporaryAssistant;
+
+                                    return (
                                         <div
-                                            className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-7 ${
-                                                message.role === "user"
-                                                    ? "bg-violet-600/20 text-zinc-100"
-                                                    : "text-zinc-300"
+                                            key={message._id}
+                                            className={`flex ${
+                                                isUser
+                                                    ? "justify-end"
+                                                    : "justify-start"
                                             }`}
                                         >
-                                            <div className="prose prose-invert max-w-none break-words prose-pre:overflow-x-auto prose-pre:rounded-xl prose-pre:bg-[#18181b] prose-code:text-violet-300">
-                                                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                                    {message.content}
-                                                </ReactMarkdown>
+                                            <div
+                                                className={`group flex max-w-[85%] flex-col ${
+                                                    isUser
+                                                        ? "items-end"
+                                                        : "items-start"
+                                                }`}
+                                            >
+                                                <div
+                                                    ref={(element) => {
+                                                        if (element) {
+                                                            messageContentRefs.current.set(
+                                                                message._id,
+                                                                element
+                                                            );
+                                                        } else {
+                                                            messageContentRefs.current.delete(
+                                                                message._id
+                                                            );
+                                                        }
+                                                    }}
+                                                    className={`rounded-2xl px-4 py-3 text-sm leading-7 ${
+                                                        isUser
+                                                            ? "bg-violet-600/20 text-zinc-100"
+                                                            : "text-zinc-300"
+                                                    }`}
+                                                >
+                                                    {isTemporaryAssistant ||
+                                                    isRegenerating ? (
+                                                        <div className="whitespace-pre-wrap break-words">
+                                                            {message.content}
+
+                                                            {isSending && (
+                                                                <span className="ml-0.5 inline-block animate-pulse text-violet-400">
+                                                                    ▍
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <div className="prose prose-invert max-w-none break-words prose-pre:overflow-x-auto prose-pre:rounded-xl prose-pre:bg-[#18181b] prose-code:text-violet-300">
+                                                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                                                                {message.content}
+                                                            </ReactMarkdown>
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                {isUser &&
+                                                    !isTemporaryUser &&
+                                                    !isSending && (
+                                                        <div className="mt-1 flex items-center opacity-100">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    handleEditMessage(message)
+                                                                }
+                                                                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                                                                title="Edit message"
+                                                                aria-label="Edit message"
+                                                            >
+                                                                <Pencil size={13} />
+                                                                <span>Edit</span>
+                                                            </button>
+                                                        </div>
+                                                    )}
+
+                                                {isAssistant &&
+                                                    !isTemporaryAssistant &&
+                                                    message.content.trim() && (
+                                                        <div className="mt-1 flex items-center opacity-100">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    handleCopyMessage(
+                                                                        message._id
+                                                                    )
+                                                                }
+                                                                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                                                                title="Copy response"
+                                                                aria-label="Copy response"
+                                                            >
+                                                                {isCopied ? (
+                                                                    <>
+                                                                        <Check
+                                                                            size={14}
+                                                                            className="text-emerald-400"
+                                                                        />
+                                                                        <span className="text-emerald-400">
+                                                                            Copied
+                                                                        </span>
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        <Copy size={14} />
+                                                                        <span>Copy</span>
+                                                                    </>
+                                                                )}
+                                                            </button>
+
+                                                            {isLatestAssistant &&
+                                                                !isSending && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            handleRegenerateMessage(
+                                                                                message
+                                                                            )
+                                                                        }
+                                                                        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                                                                        title="Regenerate response"
+                                                                        aria-label="Regenerate response"
+                                                                    >
+                                                                        <RefreshCw size={13} />
+                                                                        <span>Regenerate</span>
+                                                                    </button>
+                                                                )}
+                                                        </div>
+                                                    )}
                                             </div>
                                         </div>
-                                    </div>
-                                ))
+                                    );
+                                })
                             )}
-
-                            {isSending && (
-                                <div className="flex justify-start">
-                                    <div className="rounded-2xl px-4 py-3 text-sm text-zinc-400">
-                                        <span className="animate-pulse">
-                                            Sightline AI is thinking...
-                                        </span>
-                                    </div>
-                                </div>
-                            )}
-
-                            <div ref={messagesEndRef} />
                         </div>
                     </div>
                 )}
 
-                <ChatInput
-                    onSend={handleSendMessage}
-                    isLoading={isSending || messagesLoading}
-                />
+                <div className="shrink-0">
+                    <ChatInput
+                        onSend={handleSubmitMessage}
+                        onStop={handleStopGeneration}
+                        isLoading={isSending || messagesLoading}
+                        editingMessage={editingMessage}
+                        onCancelEdit={handleCancelEdit}
+                    />
+                </div>
 
-                <footer className="pb-5 text-center text-[11px] text-zinc-700">
+                <footer className="shrink-0 pb-5 text-center text-[11px] text-zinc-700">
                     Sightline AI · Built for intelligent conversations
                 </footer>
             </div>

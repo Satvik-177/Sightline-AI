@@ -12,6 +12,8 @@ import {
 import {
     sendChatMessageController,
     streamChatMessageController,
+    prepareMessageEditController,
+    streamRegenerateChatMessageController,
 } from "../controllers/chat.controller.js";
 
 import { imageUpload } from "../middleware/image-upload.middleware.js";
@@ -29,6 +31,12 @@ routes.get(
     getConversationMessageController
 );
 
+routes.delete(
+    "/:conversationId/messages/:messageId",
+    protect,
+    prepareMessageEditController
+);
+
 routes.post(
     "/:conversationId/messages",
     protect,
@@ -41,6 +49,13 @@ routes.post(
     streamChatMessageController
 );
 
+// Regenerate the latest assistant response.
+routes.post(
+    "/:conversationId/messages/:messageId/regenerate/stream",
+    protect,
+    streamRegenerateChatMessageController
+);
+
 routes.post(
     "/:conversationId/messages/image",
     protect,
@@ -49,7 +64,6 @@ routes.post(
     sendImageChatMessageController
 );
 
-// Rename and delete conversation.
 routes.patch(
     "/:conversationId",
     protect,

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-
 import Sidebar from "./Sidebar";
 import type { Conversation } from "../../services/conversation.service";
 
@@ -11,7 +10,10 @@ interface MainLayoutProps {
     creatingConversation: boolean;
     onNewChat: () => void;
     onSelectConversation: (conversationId: string) => void;
-    onRenameConversation: (conversationId: string, title: string) => Promise<void>;
+    onRenameConversation: (
+        conversationId: string,
+        title: string
+    ) => Promise<void>;
     onDeleteConversation: (conversationId: string) => Promise<void>;
 }
 
@@ -27,7 +29,7 @@ function MainLayout({
     onDeleteConversation,
 }: MainLayoutProps) {
     return (
-        <div className="flex min-h-screen bg-[#09090b] text-zinc-100">
+        <div className="flex h-screen w-full overflow-hidden bg-[#09090b] text-zinc-100">
             <Sidebar
                 conversations={conversations}
                 activeConversationId={activeConversationId}
@@ -39,7 +41,7 @@ function MainLayout({
                 onDeleteConversation={onDeleteConversation}
             />
 
-            <main className="flex min-h-screen min-w-0 flex-1 flex-col">
+            <main className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 {children}
             </main>
         </div>
