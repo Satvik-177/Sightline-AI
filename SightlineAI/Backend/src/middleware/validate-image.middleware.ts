@@ -35,6 +35,16 @@ export const validateImage: RequestHandler = (
 
     const file = req.file;
 
+    console.log("IMAGE UPLOAD DEBUG:", {
+    fileExists: Boolean(file),
+    originalname: file?.originalname,
+    mimetype: file?.mimetype,
+    size: file?.size,
+    signature: file
+        ? file.buffer.subarray(0, 16).toString("hex")
+        : null
+});
+
     if (!file) {
         return next(
             new AppError("Image upload is required", 400)

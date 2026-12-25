@@ -23,9 +23,14 @@ export async function generateAiResponse(messages) {
     const response = await model.invoke(messages);
     return extractText(response.content);
 }
-// Streaming AI response
-export async function streamAiResponse(messages) {
-    return model.stream(messages);
+// Invoke Groq with MCP tools bound to the model.
+export async function generateAiResponseWithTools(messages, tools) {
+    const modelWithTools = model.bindTools(tools);
+    return modelWithTools.invoke(messages);
+}
+// Streaming AI response with cancellation support.
+export async function streamAiResponse(messages, signal) {
+    return model.stream(messages, signal ? { signal } : undefined);
 }
 export async function generateConversationSummary(existingSummary, messages) {
     const conversationTranscript = messages.map((message) => {

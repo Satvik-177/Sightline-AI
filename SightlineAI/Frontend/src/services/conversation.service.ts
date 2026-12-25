@@ -1,3 +1,4 @@
+
 import api from "./api";
 
 export interface Conversation {
@@ -15,6 +16,14 @@ export interface ChatMessage {
     createdAt: string;
 }
 
+export interface Memory {
+    id: string;
+    messageId: string;
+    conversationId: string;
+    content: string;
+    createdAt: string;
+}
+
 interface ApiResponse<T> {
     success: boolean;
     data: T;
@@ -23,6 +32,13 @@ interface ApiResponse<T> {
 interface SendMessageResponse {
     userMessage: ChatMessage;
     assistantMessage: ChatMessage;
+}
+
+interface MemoriesResponse {
+    success: boolean;
+    results: number;
+    data: Memory[];
+    nextCursor: string | null;
 }
 
 export async function getConversations(): Promise<Conversation[]> {
@@ -64,11 +80,63 @@ export async function sendMessage(
     return response.data;
 }
 
-// Shared SSE reader for normal streaming and regeneration.
-async function consumeMessageStream(
-    response: { data: ReadableStream<Uint8Array> },
-    onChunk: (chunk: string) => void
+// Upload an image with a question.
+export async function sendImageMessage(
+    conversationId: string,
+    image: File,
+    question: string,
+    signal?: AbortSignal
+): Promise<SendMessageResponse> {
+    const formData = new FormData();
+
+    formData.append("question", question);
+    formData.append("image", image);
+
+    try {
+        const response = await api.post<SendMessageResponse>(
+            `/conversations/${conversationId}/messages/image`,
+            formData,
+            {
+                headers: {
+                    "Content-Type": "multipart/form-data"
+                },
+                signal
+            }
+        );
+
+        return response.data;
+    } catch (error: any) {
+        console.error(
+            "IMAGE UPLOAD SERVER RESPONSE:",
+            error.response?.data
+        );
+
+        console.error(
+            "IMAGE UPLOAD STATUS:",
+            error.response?.status
+        );
+
+        throw error;
+    }
+}
+
+// Stream assistant response using Server-Sent Events.
+export async function streamMessage(
+    conversationId: string,
+    content: string,
+    onChunk: (chunk: string) => void,
+    signal?: AbortSignal
 ): Promise<void> {
+    const response = await api.post<ReadableStream<Uint8Array>>(
+        `/conversations/${conversationId}/messages/stream`,
+        { content },
+        {
+            adapter: "fetch",
+            responseType: "stream",
+            signal,
+        }
+    );
+
     const reader = response.data.getReader();
     const decoder = new TextDecoder();
 
@@ -150,28 +218,7 @@ async function consumeMessageStream(
     }
 }
 
-// Stream a new assistant response.
-export async function streamMessage(
-    conversationId: string,
-    content: string,
-    onChunk: (chunk: string) => void,
-    signal?: AbortSignal
-): Promise<void> {
-    const response = await api.post<ReadableStream<Uint8Array>>(
-        `/conversations/${conversationId}/messages/stream`,
-        { content },
-        {
-            adapter: "fetch",
-            responseType: "stream",
-            signal,
-        }
-    );
-
-    await consumeMessageStream(response, onChunk);
-}
-
-// Regenerate an existing assistant response without creating
-// another user message or assistant message.
+// Stream a regenerated assistant response.
 export async function regenerateMessage(
     conversationId: string,
     messageId: string,
@@ -188,11 +235,86 @@ export async function regenerateMessage(
         }
     );
 
-    await consumeMessageStream(response, onChunk);
+    const reader = response.data.getReader();
+    const decoder = new TextDecoder();
+
+    let buffer = "";
+    let streamCompleted = false;
+
+    function processEvent(eventBlock: string): void {
+        let eventName = "";
+        const dataLines: string[] = [];
+
+        for (const line of eventBlock.split(/\r?\n/)) {
+            if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+            }
+
+            if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trim());
+            }
+        }
+
+        if (!eventName || dataLines.length === 0) {
+            return;
+        }
+
+        const eventData = JSON.parse(dataLines.join("\n"));
+
+        if (eventName === "chunk") {
+            if (typeof eventData.content === "string") {
+                onChunk(eventData.content);
+            }
+
+            return;
+        }
+
+        if (eventName === "done") {
+            streamCompleted = true;
+            return;
+        }
+
+        if (eventName === "error") {
+            throw new Error(
+                eventData.message || "Regeneration failed"
+            );
+        }
+    }
+
+    try {
+        while (true) {
+            const { value, done } = await reader.read();
+
+            if (done) {
+                break;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+
+            const eventBlocks = buffer.split(/\r?\n\r?\n/);
+
+            buffer = eventBlocks.pop() ?? "";
+
+            for (const eventBlock of eventBlocks) {
+                processEvent(eventBlock);
+            }
+        }
+
+        buffer += decoder.decode();
+
+        if (buffer.trim()) {
+            processEvent(buffer);
+        }
+
+        if (!streamCompleted) {
+            throw new Error("Streaming ended unexpectedly");
+        }
+    } finally {
+        reader.releaseLock();
+    }
 }
 
 // Prepare a user message for editing.
-// The backend removes the selected message and all messages after it.
 export async function prepareMessageEdit(
     conversationId: string,
     messageId: string
@@ -220,4 +342,33 @@ export async function removeConversation(
     conversationId: string
 ): Promise<void> {
     await api.delete(`/conversations/${conversationId}`);
+}
+
+
+// Fetch the authenticated user's memories.
+export async function getUserMemories(
+    cursor?: string,
+    limit = 50
+): Promise<MemoriesResponse> {
+    const response = await api.get<MemoriesResponse>(
+        "/conversations/memories",
+        {
+            params: {
+                limit,
+                ...(cursor ? { cursor } : {})
+            }
+        }
+    );
+
+    return response.data;
+}
+
+
+// Delete a stored memory.
+export async function removeUserMemory(
+    messageId: string
+): Promise<void> {
+    await api.delete(
+        `/conversations/memories/${encodeURIComponent(messageId)}`
+    );
 }

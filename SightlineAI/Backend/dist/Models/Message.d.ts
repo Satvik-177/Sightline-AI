@@ -1,9 +1,16 @@
 import mongoose from "mongoose";
 type MessageRole = "user" | "assistant";
+export interface IMessageAttachment {
+    fileId: mongoose.Types.ObjectId;
+    filename: string;
+    mimeType: string;
+    size: number;
+}
 export interface IMessage {
     conversationId: mongoose.Types.ObjectId;
     role: MessageRole;
     content: string;
+    attachment?: IMessageAttachment;
     createdAt: Date;
     updatedAt: Date;
 }

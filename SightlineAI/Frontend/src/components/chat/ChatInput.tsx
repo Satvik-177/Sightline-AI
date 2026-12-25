@@ -1,6 +1,10 @@
-
-import { useEffect, useState } from "react";
-import { ArrowUp, Plus, Square, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+    ArrowUp,
+    Plus,
+    Square,
+    X
+} from "lucide-react";
 
 interface EditingMessage {
     _id: string;
@@ -9,14 +13,24 @@ interface EditingMessage {
 
 interface ChatInputProps {
     onSend: (message: string) => Promise<void>;
+    onSendImage: (image: File, question: string) => Promise<void>;
     onStop: () => void;
     isLoading: boolean;
     editingMessage: EditingMessage | null;
     onCancelEdit: () => void;
 }
 
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+
+const ALLOWED_IMAGE_TYPES = [
+    "image/jpeg",
+    "image/png",
+    "image/webp"
+];
+
 function ChatInput({
     onSend,
+    onSendImage,
     onStop,
     isLoading,
     editingMessage,
@@ -24,6 +38,11 @@ function ChatInput({
 }: ChatInputProps) {
     const [message, setMessage] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [selectedImage, setSelectedImage] = useState<File | null>(null);
+    const [imagePreview, setImagePreview] = useState<string | null>(null);
+    const [attachmentError, setAttachmentError] = useState("");
+
+    const fileInputRef = useRef<HTMLInputElement>(null);
 
     const isGenerating = isLoading || isSubmitting;
     const isEditing = Boolean(editingMessage);
@@ -32,18 +51,79 @@ function ChatInput({
         setMessage(editingMessage?.content ?? "");
     }, [editingMessage?._id, editingMessage?.content]);
 
-    async function handleSend() {
-        const trimmedMessage = message.trim();
-
-        if (!trimmedMessage || isGenerating) {
+    useEffect(() => {
+        if (!selectedImage) {
+            setImagePreview(null);
             return;
         }
 
+        const previewUrl = URL.createObjectURL(selectedImage);
+
+        setImagePreview(previewUrl);
+
+        return () => {
+            URL.revokeObjectURL(previewUrl);
+        };
+    }, [selectedImage]);
+
+    function handleSelectImage(file?: File): void {
+        if (!file) {
+            return;
+        }
+
+        setAttachmentError("");
+
+        if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+            setAttachmentError("Only JPEG, PNG and WebP images are supported.");
+            return;
+        }
+
+        if (file.size > MAX_IMAGE_SIZE) {
+            setAttachmentError("Image size must not exceed 5 MB.");
+            return;
+        }
+
+        setSelectedImage(file);
+    }
+
+    function handleRemoveImage(): void {
+        setSelectedImage(null);
+        setAttachmentError("");
+
+        if (fileInputRef.current) {
+            fileInputRef.current.value = "";
+        }
+    }
+
+    async function handleSend(): Promise<void> {
+        const trimmedMessage = message.trim();
+
+        if ((!trimmedMessage && !selectedImage) || isGenerating) {
+            return;
+        }
+
+        if (selectedImage && !trimmedMessage) {
+            setAttachmentError("Please enter a question about the image.");
+            return;
+        }
+
+        setAttachmentError("");
         setMessage("");
         setIsSubmitting(true);
 
+        const imageToSend = selectedImage;
+
         try {
-            await onSend(trimmedMessage);
+            if (imageToSend) {
+                await onSendImage(imageToSend, trimmedMessage);
+                setSelectedImage(null);
+
+                if (fileInputRef.current) {
+                    fileInputRef.current.value = "";
+                }
+            } else {
+                await onSend(trimmedMessage);
+            }
         } catch (error) {
             setMessage(trimmedMessage);
             console.error("Message sending failed:", error);
@@ -84,6 +164,39 @@ function ChatInput({
                         </div>
                     )}
 
+                    {imagePreview && selectedImage && (
+                        <div className="mb-3 flex items-start gap-3">
+                            <div className="relative h-24 w-24 overflow-hidden rounded-xl border border-white/10 bg-black/30">
+                                <img
+                                    src={imagePreview}
+                                    alt="Selected image preview"
+                                    className="h-full w-full object-cover"
+                                />
+
+                                <button
+                                    type="button"
+                                    onClick={handleRemoveImage}
+                                    disabled={isGenerating}
+                                    className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-white transition hover:bg-red-600 disabled:opacity-40"
+                                    title="Remove image"
+                                    aria-label="Remove image"
+                                >
+                                    <X size={13} />
+                                </button>
+                            </div>
+
+                            <div className="min-w-0 pt-1">
+                                <p className="max-w-52 truncate text-xs text-zinc-300">
+                                    {selectedImage.name}
+                                </p>
+
+                                <p className="mt-1 text-[11px] text-zinc-500">
+                                    {(selectedImage.size / (1024 * 1024)).toFixed(2)} MB
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
                     <textarea
                         value={message}
                         onChange={(event) => setMessage(event.target.value)}
@@ -96,21 +209,50 @@ function ChatInput({
                                 void handleSend();
                             }
                         }}
-                        placeholder="Message Sightline AI..."
+                        placeholder={
+                            selectedImage
+                                ? "Ask something about this image..."
+                                : "Message Sightline AI..."
+                        }
                         rows={1}
                         disabled={isGenerating}
                         className="max-h-40 min-h-[28px] w-full resize-none bg-transparent py-1 text-sm leading-6 text-white outline-none placeholder:text-zinc-500 disabled:opacity-50"
                     />
 
+                    {attachmentError && (
+                        <p className="mt-2 text-xs text-red-400">
+                            {attachmentError}
+                        </p>
+                    )}
+
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={isGenerating || isEditing}
+                        onChange={(event) => {
+                            handleSelectImage(event.target.files?.[0]);
+                        }}
+                    />
+
                     <div className="mt-2 flex items-center justify-between">
-                        <button
-                            type="button"
-                            disabled={isGenerating}
-                            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                            title="Attach files"
-                        >
-                            <Plus size={19} />
-                        </button>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={isGenerating || isEditing}
+                                className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                                title="Attach an image"
+                                aria-label="Attach an image"
+                            >
+                                <Plus size={19} />
+                            </button>
+
+                            <span className="text-[11px] text-zinc-600">
+                                {isEditing ? "" : "Images up to 5 MB"}
+                            </span>
+                        </div>
 
                         {isGenerating ? (
                             <button
@@ -125,10 +267,16 @@ function ChatInput({
                         ) : (
                             <button
                                 type="submit"
-                                disabled={!message.trim()}
+                                disabled={!message.trim() && !selectedImage}
                                 className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-600 text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
-                                title={isEditing ? "Save and resend" : "Send message"}
-                                aria-label={isEditing ? "Save and resend" : "Send message"}
+                                title={
+                                    isEditing
+                                        ? "Save and resend"
+                                        : selectedImage
+                                            ? "Send image"
+                                            : "Send message"
+                                }
+                                aria-label="Send message"
                             >
                                 <ArrowUp size={19} />
                             </button>

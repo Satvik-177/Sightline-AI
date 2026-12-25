@@ -1,4 +1,24 @@
 import mongoose, { Schema, model } from "mongoose";
+const attachmentSchema = new Schema({
+    fileId: {
+        type: Schema.Types.ObjectId,
+        required: true,
+    },
+    filename: {
+        type: String,
+        required: true,
+    },
+    mimeType: {
+        type: String,
+        required: true,
+    },
+    size: {
+        type: Number,
+        required: true,
+    },
+}, {
+    _id: false,
+});
 const messageSchema = new Schema({
     conversationId: {
         type: Schema.Types.ObjectId,
@@ -14,6 +34,10 @@ const messageSchema = new Schema({
         type: String,
         required: true,
         trim: true,
+    },
+    attachment: {
+        type: attachmentSchema,
+        required: false,
     },
 }, {
     timestamps: true,

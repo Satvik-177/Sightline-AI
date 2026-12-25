@@ -4,6 +4,7 @@ import { qdrantClient, CONVERSATION_COLLECTION } from "./qdrant.service.js";
 const MESSAGE_NAMESPACE = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
 const MEMORY_SEARCH_LIMIT = 5;
 const MEMORY_SCORE_THRESHOLD = 0.65;
+const MEMORY_LIST_LIMIT = 50;
 let payloadIndexesPromise = null;
 async function ensurePayloadIndexes() {
     if (!payloadIndexesPromise) {
@@ -13,6 +14,7 @@ async function ensurePayloadIndexes() {
             const indexedFields = [
                 "userId",
                 "conversationId",
+                "messageId",
                 "role"
             ];
             for (const field of indexedFields) {
@@ -94,5 +96,73 @@ export async function retrieveRelevantMemories(params) {
             createdAt: String(payload.createdAt ?? "")
         };
     }).filter((memory) => memory.content.length > 0);
+}
+export async function getUserMemories(params) {
+    const { userId, cursor, limit = MEMORY_LIST_LIMIT } = params;
+    await ensurePayloadIndexes();
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const result = await qdrantClient.scroll(CONVERSATION_COLLECTION, {
+        limit: safeLimit,
+        ...(cursor ? { offset: cursor } : {}),
+        with_payload: true,
+        with_vector: false,
+        filter: {
+            must: [
+                {
+                    key: "userId",
+                    match: { value: userId }
+                },
+                {
+                    key: "role",
+                    match: { value: "user" }
+                }
+            ]
+        }
+    });
+    const memories = result.points.map((point) => {
+        const payload = point.payload;
+        return {
+            id: String(point.id),
+            messageId: String(payload.messageId ?? ""),
+            conversationId: String(payload.conversationId ?? ""),
+            content: String(payload.content ?? ""),
+            createdAt: String(payload.createdAt ?? "")
+        };
+    }).filter((memory) => {
+        return memory.messageId.length > 0 && memory.content.length > 0;
+    });
+    memories.sort((a, b) => {
+        return new Date(b.createdAt).getTime() -
+            new Date(a.createdAt).getTime();
+    });
+    return {
+        memories,
+        nextCursor: result.next_page_offset
+            ? String(result.next_page_offset)
+            : null
+    };
+}
+export async function deleteUserMemory(params) {
+    const { userId, messageId } = params;
+    await ensurePayloadIndexes();
+    await qdrantClient.delete(CONVERSATION_COLLECTION, {
+        wait: true,
+        filter: {
+            must: [
+                {
+                    key: "userId",
+                    match: { value: userId }
+                },
+                {
+                    key: "messageId",
+                    match: { value: messageId }
+                },
+                {
+                    key: "role",
+                    match: { value: "user" }
+                }
+            ]
+        }
+    });
 }
 //# sourceMappingURL=memory.service.js.map

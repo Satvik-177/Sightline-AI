@@ -1,3 +1,4 @@
+
 import {
     BrowserRouter,
     Navigate,
@@ -6,11 +7,11 @@ import {
 } from "react-router-dom";
 
 import AuthProvider, { useAuth } from "./context/AuthContext";
+import { ThemeProvider } from "./context/ThemeContext";
 
 import Dashboard from "./pages/Dashboard/Dashboard";
 import Login from "./pages/Login/Login";
 import Signup from "./pages/Signup/Signup";
-
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
     const { isAuthenticated, loading } = useAuth();
@@ -30,7 +31,6 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return children;
 }
 
-
 function GuestRoute({ children }: { children: React.ReactNode }) {
     const { isAuthenticated, loading } = useAuth();
 
@@ -48,7 +48,6 @@ function GuestRoute({ children }: { children: React.ReactNode }) {
 
     return children;
 }
-
 
 function AppRoutes() {
     return (
@@ -88,13 +87,14 @@ function AppRoutes() {
     );
 }
 
-
 function App() {
     return (
         <BrowserRouter>
-            <AuthProvider>
-                <AppRoutes />
-            </AuthProvider>
+            <ThemeProvider>
+                <AuthProvider>
+                    <AppRoutes />
+                </AuthProvider>
+            </ThemeProvider>
         </BrowserRouter>
     );
 }

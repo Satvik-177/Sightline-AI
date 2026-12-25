@@ -19,10 +19,18 @@ async function invalidateConversationCache(userId) {
         logger.error({ err: error, userId }, "Conversation cache invalidation failed");
     }
 }
+async function invalidateMessageCache(userId, conversationId) {
+    try {
+        await redis.del(getMessageCacheKey(userId, conversationId));
+    }
+    catch (error) {
+        logger.error({ err: error, userId, conversationId }, "Message cache invalidation failed");
+    }
+}
 export async function createConversation(userId) {
     const conversation = await Conversation.create({
         userId,
-        title: "New Conversation"
+        title: "New Conversation",
     });
     await invalidateConversationCache(userId);
     return conversation;
@@ -52,10 +60,9 @@ export async function getUserConversations(userId) {
     return conversations;
 }
 export async function getConversationMessages(userId, conversationId) {
-    // Always verify ownership before accessing cached data.
     const conversation = await Conversation.findOne({
         _id: conversationId,
-        userId
+        userId,
     }).select("_id").lean();
     if (!conversation) {
         throw new AppError("Conversation not found", 404);
@@ -82,5 +89,41 @@ export async function getConversationMessages(userId, conversationId) {
         logger.error({ err: error, userId, conversationId }, "Conversation messages cache write failed");
     }
     return messages;
+}
+// Update a conversation title after verifying ownership.
+export async function renameConversation(userId, conversationId, title) {
+    const conversation = await Conversation.findOneAndUpdate({
+        _id: conversationId,
+        userId,
+    }, {
+        $set: { title },
+    }, {
+        new: true,
+        runValidators: true,
+    });
+    if (!conversation) {
+        throw new AppError("Conversation not found", 404);
+    }
+    await invalidateConversationCache(userId);
+    return conversation;
+}
+// Delete a conversation and all its messages.
+export async function deleteConversation(userId, conversationId) {
+    const conversation = await Conversation.findOne({
+        _id: conversationId,
+        userId,
+    }).select("_id").lean();
+    if (!conversation) {
+        throw new AppError("Conversation not found", 404);
+    }
+    await Message.deleteMany({ conversationId });
+    await Conversation.deleteOne({
+        _id: conversationId,
+        userId,
+    });
+    await Promise.all([
+        invalidateConversationCache(userId),
+        invalidateMessageCache(userId, conversationId),
+    ]);
 }
 //# sourceMappingURL=conversation.service.js.map

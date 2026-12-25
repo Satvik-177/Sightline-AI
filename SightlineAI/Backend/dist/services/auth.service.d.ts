@@ -1,10 +1,11 @@
 export declare function registerUser(name: string, email: string, password: string): Promise<{
-    id: import("mongoose").Types.ObjectId;
+    user: string;
     name: string;
     email: string;
+    token: string;
 }>;
 export declare function loginUser(email: string, password: string): Promise<{
-    user: import("mongoose").Types.ObjectId;
+    user: string;
     name: string;
     email: string;
     token: string;

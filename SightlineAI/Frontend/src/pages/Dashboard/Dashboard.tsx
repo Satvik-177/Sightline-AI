@@ -14,6 +14,7 @@ import {
     getConversationMessages,
     streamMessage,
     regenerateMessage,
+    sendImageMessage,
     updateConversationTitle,
     removeConversation,
     prepareMessageEdit,
@@ -91,7 +92,7 @@ function Dashboard() {
     }, [messages, isSending, messagesLoading]);
 
 
-    // Stop the active AI generation.
+    // Stop the active AI generation or image request.
     function handleStopGeneration(): void {
         const controller = activeAbortControllerRef.current;
 
@@ -233,7 +234,7 @@ function Dashboard() {
     }
 
 
-    // Send a message and receive the AI response in real time.
+    // Send a normal text message and receive the AI response in real time.
     async function handleSendMessage(content: string): Promise<void> {
         let conversationId = activeConversationId;
 
@@ -359,6 +360,107 @@ function Dashboard() {
     }
 
 
+    // Send an image and question to the multimodal backend endpoint.
+    async function handleSendImage(
+        image: File,
+        question: string
+    ): Promise<void> {
+        let conversationId = activeConversationId;
+
+        const abortController = new AbortController();
+
+        activeAbortControllerRef.current = abortController;
+
+        try {
+            setError("");
+            setIsSending(true);
+            shouldAutoScrollRef.current = true;
+
+            // Create a conversation automatically if none is active.
+            if (!conversationId) {
+                const conversation = await createConversation();
+
+                conversationId = conversation._id;
+
+                setConversations((previous) => [
+                    conversation,
+                    ...previous,
+                ]);
+
+                setActiveConversationId(conversationId);
+            }
+
+            if (abortController.signal.aborted) {
+                return;
+            }
+
+            const result = await sendImageMessage(
+                conversationId,
+                image,
+                question,
+                abortController.signal
+            );
+
+            if (abortController.signal.aborted) {
+                return;
+            }
+
+            // Add the persisted user and assistant messages.
+            setMessages((previous) => [
+                ...previous,
+                result.userMessage,
+                result.assistantMessage,
+            ]);
+
+            // Refresh canonical message history.
+            const savedMessages = await getConversationMessages(
+                conversationId
+            );
+
+            setMessages(savedMessages);
+
+            try {
+                const updatedConversations = await getConversations();
+
+                setConversations(updatedConversations);
+            } catch {
+                // A sidebar refresh failure should not affect the chat.
+            }
+        } catch (error) {
+            if (abortController.signal.aborted) {
+                setError("");
+            } else {
+                console.error("Image message request failed:", error);
+
+                setError(
+                    "Unable to process this image. Please check the file and try again."
+                );
+
+                if (conversationId) {
+                    try {
+                        const savedMessages = await getConversationMessages(
+                            conversationId
+                        );
+
+                        setMessages(savedMessages);
+                    } catch {
+                        // Keep the current messages if history reload fails.
+                    }
+                }
+            }
+
+            // Let ChatInput retain the selected image and question on failure.
+            throw error;
+        } finally {
+            if (activeAbortControllerRef.current === abortController) {
+                activeAbortControllerRef.current = null;
+            }
+
+            setIsSending(false);
+        }
+    }
+
+
     // Regenerate the latest assistant response.
     async function handleRegenerateMessage(
         message: ChatMessage
@@ -440,8 +542,7 @@ function Dashboard() {
                 );
             }
 
-            // Restore the database version. This also restores the old
-            // response when the user presses Stop during regeneration.
+            // Restore the database version.
             try {
                 const savedMessages = await getConversationMessages(
                     conversationId
@@ -802,6 +903,7 @@ function Dashboard() {
                 <div className="shrink-0">
                     <ChatInput
                         onSend={handleSubmitMessage}
+                        onSendImage={handleSendImage}
                         onStop={handleStopGeneration}
                         isLoading={isSending || messagesLoading}
                         editingMessage={editingMessage}
