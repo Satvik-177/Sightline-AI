@@ -675,7 +675,93 @@ function Dashboard() {
     }
 
 
+    // Export the active conversation as a Markdown file.
+    function handleExportConversation(): void {
+        if (
+            !activeConversationId ||
+            messagesLoading ||
+            isSending
+        ) {
+            return;
+        }
+
+        const exportableMessages = messages.filter(
+            (message) => !message._id.startsWith("temp-")
+        );
+
+        if (exportableMessages.length === 0) {
+            setError("There are no messages to export.");
+            return;
+        }
+
+        const activeConversation = conversations.find(
+            (conversation) => conversation._id === activeConversationId
+        );
+
+        const conversationTitle =
+            activeConversation?.title || "Sightline AI conversation";
+
+        const markdownLines = [
+            `# ${conversationTitle}`,
+            "",
+            `Exported from Sightline AI on ${new Date().toLocaleString()}`,
+            "",
+            "---",
+            "",
+        ];
+
+        exportableMessages.forEach((message, index) => {
+            markdownLines.push(
+                `## ${message.role === "user" ? "You" : "Sightline AI"}`,
+                `_${new Date(message.createdAt).toLocaleString()}_`,
+                "",
+                message.content,
+                ""
+            );
+
+            if (index < exportableMessages.length - 1) {
+                markdownLines.push("---", "");
+            }
+        });
+
+        const markdownContent = markdownLines.join("\n");
+
+        const fileBlob = new Blob(
+            [markdownContent],
+            { type: "text/markdown;charset=utf-8" }
+        );
+
+        const safeTitle = conversationTitle
+            .trim()
+            .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "")
+            .replace(/\s+/g, "-")
+            .slice(0, 80) || "conversation";
+
+        const dateSuffix = new Date().toISOString().slice(0, 10);
+
+        const downloadUrl = URL.createObjectURL(fileBlob);
+        const downloadLink = document.createElement("a");
+
+        downloadLink.href = downloadUrl;
+        downloadLink.download = `${safeTitle}-${dateSuffix}.md`;
+
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        downloadLink.remove();
+
+        window.setTimeout(() => {
+            URL.revokeObjectURL(downloadUrl);
+        }, 1000);
+
+        setError("");
+    }
+
+
     const hasActiveConversation = Boolean(activeConversationId);
+
+    const activeConversation = conversations.find(
+        (conversation) => conversation._id === activeConversationId
+    );
 
     return (
         <MainLayout
@@ -689,7 +775,18 @@ function Dashboard() {
             onDeleteConversation={handleDeleteConversation}
         >
             <div className="shrink-0">
-                <ChatHeader />
+                <ChatHeader
+                    conversationTitle={
+                        activeConversation?.title ?? "New conversation"
+                    }
+                    onExport={handleExportConversation}
+                    canExport={
+                        hasActiveConversation &&
+                        messages.length > 0 &&
+                        !messagesLoading &&
+                        !isSending
+                    }
+                />
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

@@ -1,20 +1,34 @@
-
 import {
+    Download,
     Menu,
 } from "lucide-react";
 
-function ChatHeader() {
+interface ChatHeaderProps {
+    conversationTitle: string;
+    onExport: () => void;
+    canExport: boolean;
+}
+
+function ChatHeader({
+    conversationTitle,
+    onExport,
+    canExport,
+}: ChatHeaderProps) {
     return (
         <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-white/[0.07] px-5 md:px-8">
 
-            <div className="flex items-center gap-3">
-                <button className="text-zinc-400 md:hidden">
+            <div className="flex min-w-0 items-center gap-3">
+                <button
+                    type="button"
+                    className="shrink-0 text-zinc-400 md:hidden"
+                    aria-label="Open sidebar"
+                >
                     <Menu size={21} />
                 </button>
 
-                <div>
-                    <p className="text-sm font-medium">
-                        New conversation
+                <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                        {conversationTitle}
                     </p>
 
                     <p className="text-xs text-zinc-500">
@@ -23,12 +37,26 @@ function ChatHeader() {
                 </div>
             </div>
 
-            <div className="flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/[0.07] px-3 py-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <div className="flex shrink-0 items-center gap-3">
+                <button
+                    type="button"
+                    onClick={onExport}
+                    disabled={!canExport}
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] px-3 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    title="Export conversation as Markdown"
+                    aria-label="Export conversation"
+                >
+                    <Download size={15} />
+                    <span>Export</span>
+                </button>
 
-                <span className="text-[11px] text-emerald-400">
-                    System online
-                </span>
+                <div className="flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/[0.07] px-3 py-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+
+                    <span className="text-[11px] text-emerald-400">
+                        System online
+                    </span>
+                </div>
             </div>
         </header>
     );

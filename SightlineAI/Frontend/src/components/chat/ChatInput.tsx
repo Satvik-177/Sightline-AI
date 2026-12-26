@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState } from "react";
 import {
     ArrowUp,
@@ -41,8 +42,10 @@ function ChatInput({
     const [selectedImage, setSelectedImage] = useState<File | null>(null);
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const [attachmentError, setAttachmentError] = useState("");
+    const [isDragging, setIsDragging] = useState(false);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const dragCounterRef = useRef(0);
 
     const isGenerating = isLoading || isSubmitting;
     const isEditing = Boolean(editingMessage);
@@ -74,7 +77,9 @@ function ChatInput({
         setAttachmentError("");
 
         if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-            setAttachmentError("Only JPEG, PNG and WebP images are supported.");
+            setAttachmentError(
+                "Only JPEG, PNG and WebP images are supported."
+            );
             return;
         }
 
@@ -93,6 +98,80 @@ function ChatInput({
         if (fileInputRef.current) {
             fileInputRef.current.value = "";
         }
+    }
+
+    function handleDragEnter(
+        event: React.DragEvent<HTMLFormElement>
+    ): void {
+        event.preventDefault();
+
+        if (
+            isGenerating ||
+            isEditing ||
+            !Array.from(event.dataTransfer.types).includes("Files")
+        ) {
+            return;
+        }
+
+        dragCounterRef.current += 1;
+        setIsDragging(true);
+    }
+
+    function handleDragOver(
+        event: React.DragEvent<HTMLFormElement>
+    ): void {
+        event.preventDefault();
+
+        if (isGenerating || isEditing) {
+            return;
+        }
+
+        if (Array.from(event.dataTransfer.types).includes("Files")) {
+            event.dataTransfer.dropEffect = "copy";
+        }
+    }
+
+    function handleDragLeave(
+        event: React.DragEvent<HTMLFormElement>
+    ): void {
+        event.preventDefault();
+
+        if (isGenerating || isEditing) {
+            return;
+        }
+
+        dragCounterRef.current -= 1;
+
+        if (dragCounterRef.current <= 0) {
+            dragCounterRef.current = 0;
+            setIsDragging(false);
+        }
+    }
+
+    function handleDrop(
+        event: React.DragEvent<HTMLFormElement>
+    ): void {
+        event.preventDefault();
+
+        dragCounterRef.current = 0;
+        setIsDragging(false);
+
+        if (isGenerating || isEditing) {
+            return;
+        }
+
+        const droppedFiles = Array.from(event.dataTransfer.files);
+
+        if (droppedFiles.length === 0) {
+            return;
+        }
+
+        if (droppedFiles.length > 1) {
+            setAttachmentError("Please attach one image at a time.");
+            return;
+        }
+
+        handleSelectImage(droppedFiles[0]);
     }
 
     async function handleSend(): Promise<void> {
@@ -141,8 +220,35 @@ function ChatInput({
                         event.preventDefault();
                         void handleSend();
                     }}
-                    className="rounded-2xl border border-white/10 bg-[#18181b] px-4 py-3 shadow-xl transition focus-within:border-violet-400/40"
+                    onDragEnter={handleDragEnter}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={`relative rounded-2xl border bg-[#18181b] px-4 py-3 shadow-xl transition ${
+                        isDragging
+                            ? "border-violet-400 bg-violet-500/[0.06]"
+                            : "border-white/10 focus-within:border-violet-400/40"
+                    }`}
                 >
+                    {isDragging && (
+                        <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-violet-400 bg-[#18181b]/95">
+                            <div className="text-center">
+                                <Plus
+                                    size={28}
+                                    className="mx-auto mb-2 text-violet-400"
+                                />
+
+                                <p className="text-sm font-medium text-white">
+                                    Drop your image here
+                                </p>
+
+                                <p className="mt-1 text-xs text-zinc-400">
+                                    JPEG, PNG or WebP · Maximum 5 MB
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
                     {isEditing && (
                         <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-2">
                             <div className="text-xs font-medium text-violet-400">
@@ -233,6 +339,7 @@ function ChatInput({
                         disabled={isGenerating || isEditing}
                         onChange={(event) => {
                             handleSelectImage(event.target.files?.[0]);
+                            event.currentTarget.value = "";
                         }}
                     />
 
@@ -250,7 +357,9 @@ function ChatInput({
                             </button>
 
                             <span className="text-[11px] text-zinc-600">
-                                {isEditing ? "" : "Images up to 5 MB"}
+                                {isEditing
+                                    ? ""
+                                    : "Attach an image or drag it here · Max 5 MB"}
                             </span>
                         </div>
 
