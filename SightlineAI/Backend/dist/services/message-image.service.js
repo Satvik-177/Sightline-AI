@@ -61,4 +61,15 @@ export async function deleteMessageImage(fileId) {
         // Do not hide the original request error.
     }
 }
+export async function deleteMessageImageStrict(fileId) {
+    const bucket = getImageBucket();
+    const objectId = new ObjectId(fileId.toString());
+    const files = await bucket.find({
+        _id: objectId,
+    }).limit(1).toArray();
+    if (files.length === 0) {
+        return;
+    }
+    await bucket.delete(objectId);
+}
 //# sourceMappingURL=message-image.service.js.map

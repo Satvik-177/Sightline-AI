@@ -10,4 +10,5 @@ export declare function getMessageImageStream(fileId: Types.ObjectId): Promise<{
     size: number;
 }>;
 export declare function deleteMessageImage(fileId: Types.ObjectId): Promise<void>;
+export declare function deleteMessageImageStrict(fileId: Types.ObjectId): Promise<void>;
 //# sourceMappingURL=message-image.service.d.ts.map

@@ -1,5 +1,13 @@
+
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Pencil, RefreshCw } from "lucide-react";
+import {
+    Check,
+    Copy,
+    Download,
+    FileText,
+    Pencil,
+    RefreshCw,
+} from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -15,12 +23,27 @@ import {
     streamMessage,
     regenerateMessage,
     sendImageMessage,
+    sendDocumentMessage,
+    downloadMessageDocument,
     updateConversationTitle,
     removeConversation,
     prepareMessageEdit,
     type Conversation,
     type ChatMessage,
 } from "../../services/conversation.service";
+
+
+function formatFileSize(bytes: number): string {
+    if (bytes < 1024) {
+        return `${bytes} B`;
+    }
+
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 
 function Dashboard() {
@@ -92,7 +115,7 @@ function Dashboard() {
     }, [messages, isSending, messagesLoading]);
 
 
-    // Stop the active AI generation or image request.
+    // Stop the active AI generation or upload request.
     function handleStopGeneration(): void {
         const controller = activeAbortControllerRef.current;
 
@@ -457,6 +480,137 @@ function Dashboard() {
             }
 
             setIsSending(false);
+        }
+    }
+
+
+    // Send a PDF or DOCX document and its question.
+    async function handleSendDocument(
+        document: File,
+        question: string
+    ): Promise<void> {
+        let conversationId = activeConversationId;
+
+        const abortController = new AbortController();
+
+        activeAbortControllerRef.current = abortController;
+
+        try {
+            setError("");
+            setIsSending(true);
+            shouldAutoScrollRef.current = true;
+
+            // Create a conversation automatically if none is active.
+            if (!conversationId) {
+                const conversation = await createConversation();
+
+                conversationId = conversation._id;
+
+                setConversations((previous) => [
+                    conversation,
+                    ...previous,
+                ]);
+
+                setActiveConversationId(conversationId);
+            }
+
+            if (abortController.signal.aborted) {
+                return;
+            }
+
+            const result = await sendDocumentMessage(
+                conversationId,
+                document,
+                question,
+                abortController.signal
+            );
+
+            if (abortController.signal.aborted) {
+                return;
+            }
+
+            // Add the persisted user and assistant messages.
+            setMessages((previous) => [
+                ...previous,
+                result.userMessage,
+                result.assistantMessage,
+            ]);
+
+            // Refresh canonical message history, including attachment metadata.
+            const savedMessages = await getConversationMessages(
+                conversationId
+            );
+
+            setMessages(savedMessages);
+
+            try {
+                const updatedConversations = await getConversations();
+
+                setConversations(updatedConversations);
+            } catch {
+                // A sidebar refresh failure should not affect the chat.
+            }
+        } catch (error) {
+            if (abortController.signal.aborted) {
+                setError("");
+            } else {
+                console.error("Document message request failed:", error);
+
+                setError(
+                    "Unable to process this document. Please check the file and try again."
+                );
+
+                if (conversationId) {
+                    try {
+                        const savedMessages = await getConversationMessages(
+                            conversationId
+                        );
+
+                        setMessages(savedMessages);
+                    } catch {
+                        // Keep the current messages if history reload fails.
+                    }
+                }
+            }
+
+            // Let ChatInput retain the selected document and question on failure.
+            throw error;
+        } finally {
+            if (activeAbortControllerRef.current === abortController) {
+                activeAbortControllerRef.current = null;
+            }
+
+            setIsSending(false);
+        }
+    }
+
+
+    // Download a PDF or DOCX attachment from a user message.
+    async function handleDownloadDocument(
+        message: ChatMessage
+    ): Promise<void> {
+        if (
+            !activeConversationId ||
+            !message.attachment ||
+            message._id.startsWith("temp-")
+        ) {
+            return;
+        }
+
+        try {
+            setError("");
+
+            await downloadMessageDocument(
+                activeConversationId,
+                message._id,
+                message.attachment.filename
+            );
+        } catch (error) {
+            console.error("Document download failed:", error);
+
+            setError(
+                "Unable to download this document. Please try again."
+            );
         }
     }
 
@@ -862,6 +1016,18 @@ function Dashboard() {
                                         index === messages.length - 1 &&
                                         !isTemporaryAssistant;
 
+                                    const attachment = message.attachment;
+
+                                    const isDocumentAttachment =
+                                        Boolean(
+                                            attachment &&
+                                            (
+                                                attachment.mimeType === "application/pdf" ||
+                                                attachment.mimeType ===
+                                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                            )
+                                        );
+
                                     return (
                                         <div
                                             key={message._id}
@@ -878,6 +1044,51 @@ function Dashboard() {
                                                         : "items-start"
                                                 }`}
                                             >
+                                                {isUser &&
+                                                    isDocumentAttachment &&
+                                                    attachment && (
+                                                        <div className="mb-2 flex w-full min-w-[240px] max-w-[360px] items-center gap-3 rounded-xl border border-white/[0.09] bg-[#18181b] px-3 py-3">
+                                                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-400">
+                                                                <FileText size={21} />
+                                                            </div>
+
+                                                            <div className="min-w-0 flex-1">
+                                                                <p
+                                                                    className="truncate text-sm font-medium text-zinc-200"
+                                                                    title={attachment.filename}
+                                                                >
+                                                                    {attachment.filename}
+                                                                </p>
+
+                                                                <p className="mt-0.5 text-xs text-zinc-500">
+                                                                    {formatFileSize(
+                                                                        attachment.size
+                                                                    )}
+                                                                    {" · "}
+                                                                    {attachment.mimeType === "application/pdf"
+                                                                        ? "PDF document"
+                                                                        : "Word document"}
+                                                                </p>
+                                                            </div>
+
+                                                            {!isTemporaryUser && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        handleDownloadDocument(
+                                                                            message
+                                                                        )
+                                                                    }
+                                                                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+                                                                    title="Download document"
+                                                                    aria-label="Download document"
+                                                                >
+                                                                    <Download size={17} />
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
+
                                                 <div
                                                     ref={(element) => {
                                                         if (element) {
@@ -1001,6 +1212,7 @@ function Dashboard() {
                     <ChatInput
                         onSend={handleSubmitMessage}
                         onSendImage={handleSendImage}
+                        onSendDocument={handleSendDocument}
                         onStop={handleStopGeneration}
                         isLoading={isSending || messagesLoading}
                         editingMessage={editingMessage}

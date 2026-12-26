@@ -8,12 +8,20 @@ export interface Conversation {
     updatedAt: string;
 }
 
+export interface MessageAttachment {
+    fileId?: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+}
+
 export interface ChatMessage {
     _id: string;
     conversationId: string;
     role: "user" | "assistant";
     content: string;
     createdAt: string;
+    attachment?: MessageAttachment;
 }
 
 export interface Memory {
@@ -118,6 +126,89 @@ export async function sendImageMessage(
 
         throw error;
     }
+}
+
+// Upload a PDF or DOCX document with a question.
+export async function sendDocumentMessage(
+    conversationId: string,
+    document: File,
+    question: string,
+    signal?: AbortSignal
+): Promise<SendMessageResponse> {
+    const formData = new FormData();
+
+    formData.append("question", question);
+    formData.append("document", document);
+
+    const response = await api.post<SendMessageResponse>(
+        `/conversations/${conversationId}/messages/document`,
+        formData,
+        {
+            headers: {
+                "Content-Type": "multipart/form-data"
+            },
+            signal
+        }
+    );
+
+    return response.data;
+}
+
+// Download an uploaded PDF or DOCX document.
+export async function downloadMessageDocument(
+    conversationId: string,
+    messageId: string,
+    fallbackFilename: string
+): Promise<void> {
+    const response = await api.get(
+        `/conversations/${conversationId}/messages/${messageId}/document`,
+        {
+            responseType: "blob"
+        }
+    );
+
+    let filename = fallbackFilename;
+
+    const contentDisposition =
+        response.headers["content-disposition"];
+
+    if (typeof contentDisposition === "string") {
+        const encodedFilename = contentDisposition.match(
+            /filename\*=UTF-8''([^;]+)/i
+        );
+
+        const regularFilename = contentDisposition.match(
+            /filename="?([^";]+)"?/i
+        );
+
+        if (encodedFilename?.[1]) {
+            try {
+                filename = decodeURIComponent(encodedFilename[1]);
+            } catch {
+                filename = fallbackFilename;
+            }
+        } else if (regularFilename?.[1]) {
+            filename = regularFilename[1];
+        }
+    }
+
+    const blobUrl = URL.createObjectURL(response.data);
+
+    const downloadLink = document.createElement("a");
+
+    downloadLink.href = blobUrl;
+    downloadLink.download = filename;
+
+    document.body.appendChild(downloadLink);
+
+    downloadLink.click();
+
+    downloadLink.remove();
+
+    // Give the browser time to start the download before releasing the Blob URL.
+    window.setTimeout(() => {
+        URL.revokeObjectURL(blobUrl);
+    }, 1000);
 }
 
 // Stream assistant response using Server-Sent Events.
@@ -344,7 +435,6 @@ export async function removeConversation(
     await api.delete(`/conversations/${conversationId}`);
 }
 
-
 // Fetch the authenticated user's memories.
 export async function getUserMemories(
     cursor?: string,
@@ -362,7 +452,6 @@ export async function getUserMemories(
 
     return response.data;
 }
-
 
 // Delete a stored memory.
 export async function removeUserMemory(

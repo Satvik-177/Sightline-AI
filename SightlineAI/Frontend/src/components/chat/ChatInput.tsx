@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
     ArrowUp,
+    FileText,
     Plus,
     Square,
     X
@@ -15,6 +16,7 @@ interface EditingMessage {
 interface ChatInputProps {
     onSend: (message: string) => Promise<void>;
     onSendImage: (image: File, question: string) => Promise<void>;
+    onSendDocument: (document: File, question: string) => Promise<void>;
     onStop: () => void;
     isLoading: boolean;
     editingMessage: EditingMessage | null;
@@ -22,6 +24,7 @@ interface ChatInputProps {
 }
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 
 const ALLOWED_IMAGE_TYPES = [
     "image/jpeg",
@@ -29,9 +32,15 @@ const ALLOWED_IMAGE_TYPES = [
     "image/webp"
 ];
 
+const ALLOWED_DOCUMENT_TYPES = [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+];
+
 function ChatInput({
     onSend,
     onSendImage,
+    onSendDocument,
     onStop,
     isLoading,
     editingMessage,
@@ -39,7 +48,10 @@ function ChatInput({
 }: ChatInputProps) {
     const [message, setMessage] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+
     const [selectedImage, setSelectedImage] = useState<File | null>(null);
+    const [selectedDocument, setSelectedDocument] = useState<File | null>(null);
+
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const [attachmentError, setAttachmentError] = useState("");
     const [isDragging, setIsDragging] = useState(false);
@@ -50,10 +62,13 @@ function ChatInput({
     const isGenerating = isLoading || isSubmitting;
     const isEditing = Boolean(editingMessage);
 
+    const selectedAttachment = selectedImage || selectedDocument;
+
     useEffect(() => {
         setMessage(editingMessage?.content ?? "");
     }, [editingMessage?._id, editingMessage?.content]);
 
+    // Generate a preview URL only for image attachments.
     useEffect(() => {
         if (!selectedImage) {
             setImagePreview(null);
@@ -69,30 +84,45 @@ function ChatInput({
         };
     }, [selectedImage]);
 
-    function handleSelectImage(file?: File): void {
+    // Validate and select an image or document.
+    function handleSelectFile(file?: File): void {
         if (!file) {
             return;
         }
 
         setAttachmentError("");
 
-        if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-            setAttachmentError(
-                "Only JPEG, PNG and WebP images are supported."
-            );
+        if (ALLOWED_IMAGE_TYPES.includes(file.type)) {
+            if (file.size > MAX_IMAGE_SIZE) {
+                setAttachmentError("Image size must not exceed 5 MB.");
+                return;
+            }
+
+            setSelectedDocument(null);
+            setSelectedImage(file);
             return;
         }
 
-        if (file.size > MAX_IMAGE_SIZE) {
-            setAttachmentError("Image size must not exceed 5 MB.");
+        if (ALLOWED_DOCUMENT_TYPES.includes(file.type)) {
+            if (file.size > MAX_DOCUMENT_SIZE) {
+                setAttachmentError("Document size must not exceed 10 MB.");
+                return;
+            }
+
+            setSelectedImage(null);
+            setSelectedDocument(file);
             return;
         }
 
-        setSelectedImage(file);
+        setAttachmentError(
+            "Only JPEG, PNG, WebP images and PDF or DOCX documents are supported."
+        );
     }
 
-    function handleRemoveImage(): void {
+    // Remove the currently selected attachment.
+    function handleRemoveAttachment(): void {
         setSelectedImage(null);
+        setSelectedDocument(null);
         setAttachmentError("");
 
         if (fileInputRef.current) {
@@ -167,22 +197,26 @@ function ChatInput({
         }
 
         if (droppedFiles.length > 1) {
-            setAttachmentError("Please attach one image at a time.");
+            setAttachmentError("Please attach one file at a time.");
             return;
         }
 
-        handleSelectImage(droppedFiles[0]);
+        handleSelectFile(droppedFiles[0]);
     }
 
     async function handleSend(): Promise<void> {
         const trimmedMessage = message.trim();
 
-        if ((!trimmedMessage && !selectedImage) || isGenerating) {
+        if ((!trimmedMessage && !selectedAttachment) || isGenerating) {
             return;
         }
 
-        if (selectedImage && !trimmedMessage) {
-            setAttachmentError("Please enter a question about the image.");
+        if (selectedAttachment && !trimmedMessage) {
+            setAttachmentError(
+                selectedImage
+                    ? "Please enter a question about the image."
+                    : "Please enter a question about the document."
+            );
             return;
         }
 
@@ -191,20 +225,23 @@ function ChatInput({
         setIsSubmitting(true);
 
         const imageToSend = selectedImage;
+        const documentToSend = selectedDocument;
 
         try {
             if (imageToSend) {
                 await onSendImage(imageToSend, trimmedMessage);
-                setSelectedImage(null);
-
-                if (fileInputRef.current) {
-                    fileInputRef.current.value = "";
-                }
+                handleRemoveAttachment();
+            } else if (documentToSend) {
+                await onSendDocument(documentToSend, trimmedMessage);
+                handleRemoveAttachment();
             } else {
                 await onSend(trimmedMessage);
             }
         } catch (error) {
+            // Restore the question and keep the attachment selected
+            // so the user can retry after an upload failure.
             setMessage(trimmedMessage);
+
             console.error("Message sending failed:", error);
         } finally {
             setIsSubmitting(false);
@@ -239,11 +276,11 @@ function ChatInput({
                                 />
 
                                 <p className="text-sm font-medium text-white">
-                                    Drop your image here
+                                    Drop your file here
                                 </p>
 
                                 <p className="mt-1 text-xs text-zinc-400">
-                                    JPEG, PNG or WebP · Maximum 5 MB
+                                    Images, PDF or DOCX documents
                                 </p>
                             </div>
                         </div>
@@ -281,7 +318,7 @@ function ChatInput({
 
                                 <button
                                     type="button"
-                                    onClick={handleRemoveImage}
+                                    onClick={handleRemoveAttachment}
                                     disabled={isGenerating}
                                     className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-white transition hover:bg-red-600 disabled:opacity-40"
                                     title="Remove image"
@@ -303,6 +340,42 @@ function ChatInput({
                         </div>
                     )}
 
+                    {selectedDocument && (
+                        <div className="mb-3 flex max-w-md items-center gap-3 rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 py-3">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-400">
+                                <FileText size={22} />
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                                <p
+                                    className="truncate text-sm font-medium text-zinc-200"
+                                    title={selectedDocument.name}
+                                >
+                                    {selectedDocument.name}
+                                </p>
+
+                                <p className="mt-1 text-[11px] text-zinc-500">
+                                    {selectedDocument.type === "application/pdf"
+                                        ? "PDF document"
+                                        : "Word document"}
+                                    {" · "}
+                                    {(selectedDocument.size / (1024 * 1024)).toFixed(2)} MB
+                                </p>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={handleRemoveAttachment}
+                                disabled={isGenerating}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.08] hover:text-red-400 disabled:opacity-40"
+                                title="Remove document"
+                                aria-label="Remove document"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+                    )}
+
                     <textarea
                         value={message}
                         onChange={(event) => setMessage(event.target.value)}
@@ -318,7 +391,9 @@ function ChatInput({
                         placeholder={
                             selectedImage
                                 ? "Ask something about this image..."
-                                : "Message Sightline AI..."
+                                : selectedDocument
+                                    ? "Ask something about this document..."
+                                    : "Message Sightline AI..."
                         }
                         rows={1}
                         disabled={isGenerating}
@@ -334,11 +409,11 @@ function ChatInput({
                     <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/jpeg,image/png,image/webp"
+                        accept="image/jpeg,image/png,image/webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pdf,.docx"
                         className="hidden"
                         disabled={isGenerating || isEditing}
                         onChange={(event) => {
-                            handleSelectImage(event.target.files?.[0]);
+                            handleSelectFile(event.target.files?.[0]);
                             event.currentTarget.value = "";
                         }}
                     />
@@ -350,8 +425,8 @@ function ChatInput({
                                 onClick={() => fileInputRef.current?.click()}
                                 disabled={isGenerating || isEditing}
                                 className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                                title="Attach an image"
-                                aria-label="Attach an image"
+                                title="Attach an image or document"
+                                aria-label="Attach an image or document"
                             >
                                 <Plus size={19} />
                             </button>
@@ -359,7 +434,7 @@ function ChatInput({
                             <span className="text-[11px] text-zinc-600">
                                 {isEditing
                                     ? ""
-                                    : "Attach an image or drag it here · Max 5 MB"}
+                                    : "Attach image (5 MB), PDF or DOCX (10 MB) · Drag and drop supported"}
                             </span>
                         </div>
 
@@ -376,14 +451,16 @@ function ChatInput({
                         ) : (
                             <button
                                 type="submit"
-                                disabled={!message.trim() && !selectedImage}
+                                disabled={!message.trim() && !selectedAttachment}
                                 className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-600 text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
                                 title={
                                     isEditing
                                         ? "Save and resend"
                                         : selectedImage
                                             ? "Send image"
-                                            : "Send message"
+                                            : selectedDocument
+                                                ? "Send document"
+                                                : "Send message"
                                 }
                                 aria-label="Send message"
                             >
