@@ -1,4 +1,7 @@
+
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+
 import Sidebar from "./Sidebar";
 import type { Conversation } from "../../services/conversation.service";
 
@@ -28,20 +31,80 @@ function MainLayout({
     onRenameConversation,
     onDeleteConversation,
 }: MainLayoutProps) {
+    const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+    useEffect(() => {
+        function handleOpenSidebar() {
+            setMobileSidebarOpen(true);
+        }
+
+        window.addEventListener(
+            "sightline:open-sidebar",
+            handleOpenSidebar
+        );
+
+        return () => {
+            window.removeEventListener(
+                "sightline:open-sidebar",
+                handleOpenSidebar
+            );
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!mobileSidebarOpen) {
+            return;
+        }
+
+        function handleEscape(event: KeyboardEvent) {
+            if (event.key === "Escape") {
+                setMobileSidebarOpen(false);
+            }
+        }
+
+        window.addEventListener("keydown", handleEscape);
+
+        return () => {
+            window.removeEventListener("keydown", handleEscape);
+        };
+    }, [mobileSidebarOpen]);
+
+    function handleNewChat() {
+        setMobileSidebarOpen(false);
+        onNewChat();
+    }
+
+    function handleSelectConversation(conversationId: string) {
+        setMobileSidebarOpen(false);
+        onSelectConversation(conversationId);
+    }
+
     return (
-        <div className="flex h-screen w-full overflow-hidden bg-[#09090b] text-zinc-100">
+        <div className="flex h-[100dvh] w-full overflow-hidden bg-[#09090b] text-zinc-100">
+
+            {mobileSidebarOpen && (
+                <button
+                    type="button"
+                    aria-label="Close sidebar"
+                    onClick={() => setMobileSidebarOpen(false)}
+                    className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] md:hidden"
+                />
+            )}
+
             <Sidebar
                 conversations={conversations}
                 activeConversationId={activeConversationId}
                 conversationsLoading={conversationsLoading}
                 creatingConversation={creatingConversation}
-                onNewChat={onNewChat}
-                onSelectConversation={onSelectConversation}
+                mobileOpen={mobileSidebarOpen}
+                onCloseMobile={() => setMobileSidebarOpen(false)}
+                onNewChat={handleNewChat}
+                onSelectConversation={handleSelectConversation}
                 onRenameConversation={onRenameConversation}
                 onDeleteConversation={onDeleteConversation}
             />
 
-            <main className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 {children}
             </main>
         </div>

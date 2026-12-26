@@ -29,6 +29,8 @@ interface SidebarProps {
     activeConversationId: string | null;
     conversationsLoading: boolean;
     creatingConversation: boolean;
+    mobileOpen: boolean;
+    onCloseMobile: () => void;
     onNewChat: () => void;
     onSelectConversation: (conversationId: string) => void;
     onRenameConversation: (
@@ -92,6 +94,8 @@ function Sidebar({
     activeConversationId,
     conversationsLoading,
     creatingConversation,
+    mobileOpen,
+    onCloseMobile,
     onNewChat,
     onSelectConversation,
     onRenameConversation,
@@ -187,6 +191,16 @@ function Sidebar({
         }
     }
 
+    function handleNewChatClick() {
+        onCloseMobile();
+        onNewChat();
+    }
+
+    function handleConversationSelect(conversationId: string) {
+        onCloseMobile();
+        onSelectConversation(conversationId);
+    }
+
     const sidebarClass = isDark
         ? "border-white/[0.06] bg-[#0d0d10] text-zinc-100"
         : "border-zinc-200 bg-white text-zinc-900";
@@ -206,10 +220,14 @@ function Sidebar({
     return (
         <>
             <aside
-                className={`hidden h-screen w-[260px] shrink-0 flex-col border-r md:flex ${sidebarClass}`}
+                className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[280px] shrink-0 flex-col border-r transition-transform duration-300 ease-in-out md:static md:z-auto md:h-screen md:w-[260px] md:translate-x-0 md:transition-none ${
+                    mobileOpen
+                        ? "translate-x-0"
+                        : "-translate-x-full"
+                } ${sidebarClass}`}
             >
                 {/* Branding */}
-                <div className="flex h-[72px] items-center gap-3 px-5">
+                <div className="flex h-[72px] shrink-0 items-center gap-3 px-5">
                     <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-600 shadow-lg shadow-violet-600/20">
                         <Bot size={20} className="text-white" />
                     </div>
@@ -222,12 +240,21 @@ function Sidebar({
                         size={15}
                         className={`ml-auto ${mutedText}`}
                     />
+
+                    <button
+                        type="button"
+                        onClick={onCloseMobile}
+                        className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.06] hover:text-white md:hidden"
+                        aria-label="Close sidebar"
+                    >
+                        <X size={19} />
+                    </button>
                 </div>
 
                 {/* New Chat */}
-                <div className="px-3 pt-3">
+                <div className="shrink-0 px-3 pt-3">
                     <button
-                        onClick={onNewChat}
+                        onClick={handleNewChatClick}
                         disabled={creatingConversation}
                         className="flex h-10 w-full items-center gap-3 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-60"
                     >
@@ -240,7 +267,7 @@ function Sidebar({
                 </div>
 
                 {/* Search */}
-                <div className="px-3 pt-4">
+                <div className="shrink-0 px-3 pt-4">
                     <div className={`flex h-9 items-center gap-2 rounded-lg border px-3 transition ${
                         isDark
                             ? "border-white/[0.06] bg-white/[0.02] focus-within:bg-white/[0.04]"
@@ -277,7 +304,7 @@ function Sidebar({
                 </div>
 
                 {/* Workspace */}
-                <div className="px-3 pt-6">
+                <div className="shrink-0 px-3 pt-6">
                     <p className={`mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] ${mutedText}`}>
                         Workspace
                     </p>
@@ -292,7 +319,7 @@ function Sidebar({
                 </div>
 
                 {/* Conversation History */}
-                <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-7">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-7">
                     <div className="mb-3 flex items-center justify-between gap-1 px-3">
                         <p className={`min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${mutedText}`}>
                             Recent conversations
@@ -419,7 +446,7 @@ function Sidebar({
                                                             <button
                                                                 type="button"
                                                                 onClick={() =>
-                                                                    onSelectConversation(conversation._id)
+                                                                    handleConversationSelect(conversation._id)
                                                                 }
                                                                 title={conversation.title}
                                                                 className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-left text-[13px]"
@@ -515,12 +542,15 @@ function Sidebar({
                 </div>
 
                 {/* Bottom Navigation */}
-                <div className={`border-t px-3 py-3 ${
+                <div className={`shrink-0 border-t px-3 py-3 ${
                     isDark ? "border-white/[0.06]" : "border-zinc-200"
                 }`}>
                     <button
                         type="button"
-                        onClick={() => setSettingsOpen(true)}
+                        onClick={() => {
+                            setSettingsOpen(true);
+                            onCloseMobile();
+                        }}
                         className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm transition ${secondaryText} ${hoverClass}`}
                     >
                         <Settings size={16} />
@@ -537,7 +567,10 @@ function Sidebar({
 
                     <button
                         type="button"
-                        onClick={() => setSettingsOpen(true)}
+                        onClick={() => {
+                            setSettingsOpen(true);
+                            onCloseMobile();
+                        }}
                         className={`mt-3 flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition ${
                             isDark ? "hover:bg-white/[0.04]" : "hover:bg-zinc-100"
                         }`}
