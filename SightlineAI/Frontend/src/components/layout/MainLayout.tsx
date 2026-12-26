@@ -10,9 +10,11 @@ interface MainLayoutProps {
     conversations: Conversation[];
     activeConversationId: string | null;
     conversationsLoading: boolean;
+    conversationsError: string;
     creatingConversation: boolean;
     onNewChat: () => void;
     onSelectConversation: (conversationId: string) => void;
+    onRetryConversations: () => void;
     onRenameConversation: (
         conversationId: string,
         title: string
@@ -25,9 +27,11 @@ function MainLayout({
     conversations,
     activeConversationId,
     conversationsLoading,
+    conversationsError,
     creatingConversation,
     onNewChat,
     onSelectConversation,
+    onRetryConversations,
     onRenameConversation,
     onDeleteConversation,
 }: MainLayoutProps) {
@@ -95,11 +99,13 @@ function MainLayout({
                 conversations={conversations}
                 activeConversationId={activeConversationId}
                 conversationsLoading={conversationsLoading}
+                conversationsError={conversationsError}
                 creatingConversation={creatingConversation}
                 mobileOpen={mobileSidebarOpen}
                 onCloseMobile={() => setMobileSidebarOpen(false)}
                 onNewChat={handleNewChat}
                 onSelectConversation={handleSelectConversation}
+                onRetryConversations={onRetryConversations}
                 onRenameConversation={onRenameConversation}
                 onDeleteConversation={onDeleteConversation}
             />

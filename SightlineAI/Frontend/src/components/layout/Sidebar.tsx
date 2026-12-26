@@ -16,6 +16,7 @@ import {
     Pencil,
     Trash2,
     Check,
+    RefreshCw,
 } from "lucide-react";
 
 import type { Conversation } from "../../services/conversation.service";
@@ -28,11 +29,13 @@ interface SidebarProps {
     conversations: Conversation[];
     activeConversationId: string | null;
     conversationsLoading: boolean;
+    conversationsError: string;
     creatingConversation: boolean;
     mobileOpen: boolean;
     onCloseMobile: () => void;
     onNewChat: () => void;
     onSelectConversation: (conversationId: string) => void;
+    onRetryConversations: () => void;
     onRenameConversation: (
         conversationId: string,
         title: string
@@ -93,11 +96,13 @@ function Sidebar({
     conversations,
     activeConversationId,
     conversationsLoading,
+    conversationsError,
     creatingConversation,
     mobileOpen,
     onCloseMobile,
     onNewChat,
     onSelectConversation,
+    onRetryConversations,
     onRenameConversation,
     onDeleteConversation,
 }: SidebarProps) {
@@ -111,6 +116,8 @@ function Sidebar({
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editingTitle, setEditingTitle] = useState("");
     const [savingRename, setSavingRename] = useState(false);
+    const [deletingId, setDeletingId] = useState<string | null>(null);
+    const [actionError, setActionError] = useState("");
     const [settingsOpen, setSettingsOpen] = useState(false);
 
     const conversationGroups = useMemo(() => {
@@ -176,6 +183,7 @@ function Sidebar({
 
         try {
             setSavingRename(true);
+            setActionError("");
 
             await onRenameConversation(
                 conversationId,
@@ -185,9 +193,27 @@ function Sidebar({
             setEditingId(null);
             setEditingTitle("");
         } catch {
-            window.alert("Unable to rename conversation.");
+            setActionError("Unable to rename conversation. Please try again.");
         } finally {
             setSavingRename(false);
+        }
+    }
+
+    async function handleDelete(conversationId: string) {
+        if (deletingId) {
+            return;
+        }
+
+        setOpenMenuId(null);
+        setActionError("");
+
+        try {
+            setDeletingId(conversationId);
+            await onDeleteConversation(conversationId);
+        } catch {
+            setActionError("Unable to delete conversation. Please try again.");
+        } finally {
+            setDeletingId(null);
         }
     }
 
@@ -337,12 +363,42 @@ function Sidebar({
                         />
                     </div>
 
+                    {actionError && (
+                        <div className="mb-3 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-[11px] leading-5 text-red-400">
+                            {actionError}
+                        </div>
+                    )}
+
                     {conversationsLoading ? (
                         <div className="space-y-3 px-3 py-3">
                             <div className={`h-3 w-4/5 animate-pulse rounded ${isDark ? "bg-white/[0.06]" : "bg-zinc-200"}`} />
                             <div className={`h-3 w-3/5 animate-pulse rounded ${isDark ? "bg-white/[0.06]" : "bg-zinc-200"}`} />
                             <div className={`h-3 w-4/5 animate-pulse rounded ${isDark ? "bg-white/[0.06]" : "bg-zinc-200"}`} />
                             <div className={`h-3 w-2/3 animate-pulse rounded ${isDark ? "bg-white/[0.06]" : "bg-zinc-200"}`} />
+                        </div>
+                    ) : conversationsError ? (
+                        <div className="px-3 py-6 text-center">
+                            <MessageSquare
+                                size={20}
+                                className="mx-auto mb-2 text-red-400"
+                            />
+
+                            <p className={`text-xs ${secondaryText}`}>
+                                Couldn't load conversations
+                            </p>
+
+                            <p className={`mt-1 text-[10px] leading-4 ${mutedText}`}>
+                                Check your connection and try again.
+                            </p>
+
+                            <button
+                                type="button"
+                                onClick={onRetryConversations}
+                                className="mx-auto mt-3 inline-flex items-center gap-2 rounded-lg bg-violet-600/15 px-3 py-2 text-xs font-medium text-violet-400 transition hover:bg-violet-600/25"
+                            >
+                                <RefreshCw size={13} />
+                                Retry
+                            </button>
                         </div>
                     ) : filteredCount === 0 ? (
                         <div className="px-3 py-6 text-center">
@@ -382,6 +438,9 @@ function Sidebar({
                                             const isMenuOpen =
                                                 openMenuId === conversation._id;
 
+                                            const isDeleting =
+                                                deletingId === conversation._id;
+
                                             return (
                                                 <div
                                                     key={conversation._id}
@@ -419,7 +478,7 @@ function Sidebar({
 
                                                             <button
                                                                 type="button"
-                                                                disabled={savingRename}
+                                                                disabled={savingRename || !editingTitle.trim()}
                                                                 onClick={() =>
                                                                     void handleSaveRename(conversation._id)
                                                                 }
@@ -431,6 +490,7 @@ function Sidebar({
 
                                                             <button
                                                                 type="button"
+                                                                disabled={savingRename}
                                                                 onClick={() => {
                                                                     setEditingId(null);
                                                                     setEditingTitle("");
@@ -445,11 +505,12 @@ function Sidebar({
                                                         <>
                                                             <button
                                                                 type="button"
+                                                                disabled={isDeleting}
                                                                 onClick={() =>
                                                                     handleConversationSelect(conversation._id)
                                                                 }
                                                                 title={conversation.title}
-                                                                className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-left text-[13px]"
+                                                                className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-left text-[13px] disabled:opacity-50"
                                                             >
                                                                 <MessageSquare
                                                                     size={15}
@@ -471,6 +532,7 @@ function Sidebar({
 
                                                             <button
                                                                 type="button"
+                                                                disabled={isDeleting}
                                                                 title="Conversation options"
                                                                 onClick={() =>
                                                                     setOpenMenuId(
@@ -483,9 +545,13 @@ function Sidebar({
                                                                     isDark
                                                                         ? "text-zinc-400 hover:bg-white/[0.08] hover:text-white"
                                                                         : "text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900"
-                                                                }`}
+                                                                } disabled:opacity-50`}
                                                             >
-                                                                <MoreHorizontal size={17} />
+                                                                {isDeleting ? (
+                                                                    <RefreshCw size={14} className="animate-spin" />
+                                                                ) : (
+                                                                    <MoreHorizontal size={17} />
+                                                                )}
                                                             </button>
 
                                                             {isMenuOpen && (
@@ -497,6 +563,7 @@ function Sidebar({
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => {
+                                                                            setActionError("");
                                                                             setEditingId(conversation._id);
                                                                             setEditingTitle(conversation.title || "");
                                                                             setOpenMenuId(null);
@@ -513,15 +580,9 @@ function Sidebar({
 
                                                                     <button
                                                                         type="button"
-                                                                        onClick={async () => {
-                                                                            setOpenMenuId(null);
-
-                                                                            try {
-                                                                                await onDeleteConversation(conversation._id);
-                                                                            } catch {
-                                                                                window.alert("Unable to delete conversation.");
-                                                                            }
-                                                                        }}
+                                                                        onClick={() =>
+                                                                            void handleDelete(conversation._id)
+                                                                        }
                                                                         className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-400 transition hover:bg-red-500/10 hover:text-red-300"
                                                                     >
                                                                         <Trash2 size={14} />

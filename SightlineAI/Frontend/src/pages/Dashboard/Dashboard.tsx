@@ -56,7 +56,11 @@ function Dashboard() {
     const [conversationsLoading, setConversationsLoading] =
         useState(true);
 
+    const [conversationsError, setConversationsError] = useState("");
+
     const [messagesLoading, setMessagesLoading] = useState(false);
+    const [messagesLoadError, setMessagesLoadError] = useState("");
+
     const [creatingConversation, setCreatingConversation] = useState(false);
     const [isSending, setIsSending] = useState(false);
 
@@ -82,24 +86,28 @@ function Dashboard() {
     );
 
 
-    // Load conversations when Dashboard mounts.
+    // Load conversations when Dashboard mounts or when retry is requested.
     const loadConversations = useCallback(async () => {
         try {
             setConversationsLoading(true);
-            setError("");
+            setConversationsError("");
 
             const data = await getConversations();
 
             setConversations(data);
-        } catch {
-            setError("Unable to load your conversations.");
+        } catch (loadError) {
+            console.error("Conversation history loading failed:", loadError);
+
+            setConversationsError(
+                "Unable to load your conversations."
+            );
         } finally {
             setConversationsLoading(false);
         }
     }, []);
 
     useEffect(() => {
-        loadConversations();
+        void loadConversations();
     }, [loadConversations]);
 
 
@@ -168,8 +176,8 @@ function Dashboard() {
                     current === messageId ? null : current
                 );
             }, 1500);
-        } catch (error) {
-            console.error("Message copy failed:", error);
+        } catch (copyError) {
+            console.error("Message copy failed:", copyError);
             setError("Unable to copy this message.");
         }
     }
@@ -215,10 +223,13 @@ function Dashboard() {
                 ...previous,
             ]);
 
+            setConversationsError("");
             shouldAutoScrollRef.current = true;
             setActiveConversationId(conversation._id);
             setMessages([]);
-        } catch {
+            setMessagesLoadError("");
+        } catch (createError) {
+            console.error("Conversation creation failed:", createError);
             setError("Unable to create a new conversation.");
         } finally {
             setCreatingConversation(false);
@@ -242,6 +253,7 @@ function Dashboard() {
             setEditingMessage(null);
             setActiveConversationId(conversationId);
             setMessages([]);
+            setMessagesLoadError("");
             setMessagesLoading(true);
             setError("");
 
@@ -249,8 +261,38 @@ function Dashboard() {
                 await getConversationMessages(conversationId);
 
             setMessages(conversationMessages);
-        } catch {
-            setError("Unable to load this conversation.");
+        } catch (loadError) {
+            console.error("Conversation messages loading failed:", loadError);
+
+            setMessagesLoadError(
+                "Unable to load messages for this conversation."
+            );
+        } finally {
+            setMessagesLoading(false);
+        }
+    }
+
+
+    // Retry loading messages for the active conversation.
+    async function handleRetryMessages(): Promise<void> {
+        if (!activeConversationId || messagesLoading) {
+            return;
+        }
+
+        try {
+            setMessagesLoading(true);
+            setMessagesLoadError("");
+
+            const conversationMessages =
+                await getConversationMessages(activeConversationId);
+
+            setMessages(conversationMessages);
+        } catch (loadError) {
+            console.error("Message loading retry failed:", loadError);
+
+            setMessagesLoadError(
+                "Unable to load messages for this conversation."
+            );
         } finally {
             setMessagesLoading(false);
         }
@@ -273,7 +315,6 @@ function Dashboard() {
             setIsSending(true);
             shouldAutoScrollRef.current = true;
 
-            // Create a conversation automatically if none is active.
             if (!conversationId) {
                 const conversation = await createConversation();
 
@@ -331,7 +372,6 @@ function Dashboard() {
                 abortController.signal
             );
 
-            // Load the final persisted conversation after completion.
             const savedMessages = await getConversationMessages(
                 conversationId
             );
@@ -342,14 +382,18 @@ function Dashboard() {
                 const updatedConversations = await getConversations();
 
                 setConversations(updatedConversations);
-            } catch {
-                // A sidebar refresh failure should not affect the chat.
+                setConversationsError("");
+            } catch (refreshError) {
+                console.error(
+                    "Sidebar refresh after message failed:",
+                    refreshError
+                );
             }
-        } catch (error) {
+        } catch (sendError) {
             if (abortController.signal.aborted) {
                 setError("");
             } else {
-                console.error("Streaming request failed:", error);
+                console.error("Streaming request failed:", sendError);
 
                 setError(
                     "Unable to get a response from Sightline AI. Please try again."
@@ -399,7 +443,6 @@ function Dashboard() {
             setIsSending(true);
             shouldAutoScrollRef.current = true;
 
-            // Create a conversation automatically if none is active.
             if (!conversationId) {
                 const conversation = await createConversation();
 
@@ -428,14 +471,12 @@ function Dashboard() {
                 return;
             }
 
-            // Add the persisted user and assistant messages.
             setMessages((previous) => [
                 ...previous,
                 result.userMessage,
                 result.assistantMessage,
             ]);
 
-            // Refresh canonical message history.
             const savedMessages = await getConversationMessages(
                 conversationId
             );
@@ -446,14 +487,18 @@ function Dashboard() {
                 const updatedConversations = await getConversations();
 
                 setConversations(updatedConversations);
-            } catch {
-                // A sidebar refresh failure should not affect the chat.
+                setConversationsError("");
+            } catch (refreshError) {
+                console.error(
+                    "Sidebar refresh after image message failed:",
+                    refreshError
+                );
             }
-        } catch (error) {
+        } catch (imageError) {
             if (abortController.signal.aborted) {
                 setError("");
             } else {
-                console.error("Image message request failed:", error);
+                console.error("Image message request failed:", imageError);
 
                 setError(
                     "Unable to process this image. Please check the file and try again."
@@ -472,8 +517,7 @@ function Dashboard() {
                 }
             }
 
-            // Let ChatInput retain the selected image and question on failure.
-            throw error;
+            throw imageError;
         } finally {
             if (activeAbortControllerRef.current === abortController) {
                 activeAbortControllerRef.current = null;
@@ -500,7 +544,6 @@ function Dashboard() {
             setIsSending(true);
             shouldAutoScrollRef.current = true;
 
-            // Create a conversation automatically if none is active.
             if (!conversationId) {
                 const conversation = await createConversation();
 
@@ -529,14 +572,12 @@ function Dashboard() {
                 return;
             }
 
-            // Add the persisted user and assistant messages.
             setMessages((previous) => [
                 ...previous,
                 result.userMessage,
                 result.assistantMessage,
             ]);
 
-            // Refresh canonical message history, including attachment metadata.
             const savedMessages = await getConversationMessages(
                 conversationId
             );
@@ -547,14 +588,21 @@ function Dashboard() {
                 const updatedConversations = await getConversations();
 
                 setConversations(updatedConversations);
-            } catch {
-                // A sidebar refresh failure should not affect the chat.
+                setConversationsError("");
+            } catch (refreshError) {
+                console.error(
+                    "Sidebar refresh after document message failed:",
+                    refreshError
+                );
             }
-        } catch (error) {
+        } catch (documentError) {
             if (abortController.signal.aborted) {
                 setError("");
             } else {
-                console.error("Document message request failed:", error);
+                console.error(
+                    "Document message request failed:",
+                    documentError
+                );
 
                 setError(
                     "Unable to process this document. Please check the file and try again."
@@ -573,8 +621,7 @@ function Dashboard() {
                 }
             }
 
-            // Let ChatInput retain the selected document and question on failure.
-            throw error;
+            throw documentError;
         } finally {
             if (activeAbortControllerRef.current === abortController) {
                 activeAbortControllerRef.current = null;
@@ -605,8 +652,8 @@ function Dashboard() {
                 message._id,
                 message.attachment.filename
             );
-        } catch (error) {
-            console.error("Document download failed:", error);
+        } catch (downloadError) {
+            console.error("Document download failed:", downloadError);
 
             setError(
                 "Unable to download this document. Please try again."
@@ -647,9 +694,6 @@ function Dashboard() {
             setRegeneratingMessageId(message._id);
             shouldAutoScrollRef.current = true;
 
-            // Clear only the displayed content. The previous response
-            // remains safely stored in the database until regeneration
-            // finishes successfully.
             setMessages((previous) =>
                 previous.map((currentMessage) =>
                     currentMessage._id === message._id
@@ -679,24 +723,25 @@ function Dashboard() {
                 abortController.signal
             );
 
-            // Load the updated persisted assistant message.
             const savedMessages = await getConversationMessages(
                 conversationId
             );
 
             setMessages(savedMessages);
-        } catch (error) {
+        } catch (regenerateError) {
             if (abortController.signal.aborted) {
                 setError("");
             } else {
-                console.error("Response regeneration failed:", error);
+                console.error(
+                    "Response regeneration failed:",
+                    regenerateError
+                );
 
                 setError(
                     "Unable to regenerate this response. Your previous response has been preserved."
                 );
             }
 
-            // Restore the database version.
             try {
                 const savedMessages = await getConversationMessages(
                     conversationId
@@ -767,25 +812,18 @@ function Dashboard() {
         conversationId: string,
         title: string
     ): Promise<void> {
-        setError("");
+        const updatedConversation = await updateConversationTitle(
+            conversationId,
+            title
+        );
 
-        try {
-            const updatedConversation = await updateConversationTitle(
-                conversationId,
-                title
-            );
-
-            setConversations((previous) =>
-                previous.map((conversation) =>
-                    conversation._id === conversationId
-                        ? updatedConversation
-                        : conversation
-                )
-            );
-        } catch (error) {
-            console.error("Conversation rename failed:", error);
-            throw error;
-        }
+        setConversations((previous) =>
+            previous.map((conversation) =>
+                conversation._id === conversationId
+                    ? updatedConversation
+                    : conversation
+            )
+        );
     }
 
 
@@ -801,8 +839,6 @@ function Dashboard() {
             return;
         }
 
-        setError("");
-
         try {
             await removeConversation(conversationId);
 
@@ -816,15 +852,13 @@ function Dashboard() {
                 setActiveConversationId(null);
                 setMessages([]);
                 setMessagesLoading(false);
+                setMessagesLoadError("");
                 setEditingMessage(null);
                 shouldAutoScrollRef.current = true;
             }
-        } catch (error) {
-            console.error("Conversation deletion failed:", error);
-
-            setError("Unable to delete this conversation. Please try again.");
-
-            throw error;
+        } catch (deleteError) {
+            console.error("Conversation deletion failed:", deleteError);
+            throw deleteError;
         }
     }
 
@@ -911,6 +945,181 @@ function Dashboard() {
     }
 
 
+    // Export the active conversation as a structured JSON backup.
+    function handleExportConversationJson(): void {
+        if (
+            !activeConversationId ||
+            messagesLoading ||
+            isSending
+        ) {
+            return;
+        }
+
+        const exportableMessages = messages.filter(
+            (message) => !message._id.startsWith("temp-")
+        );
+
+        if (exportableMessages.length === 0) {
+            setError("There are no messages to export.");
+            return;
+        }
+
+        const activeConversation = conversations.find(
+            (conversation) => conversation._id === activeConversationId
+        );
+
+        const conversationTitle =
+            activeConversation?.title || "Sightline AI conversation";
+
+        const exportData = {
+            application: "Sightline AI",
+            exportedAt: new Date().toISOString(),
+
+            conversation: {
+                id: activeConversationId,
+                title: conversationTitle,
+                createdAt: activeConversation?.createdAt,
+                updatedAt: activeConversation?.updatedAt,
+            },
+
+            messages: exportableMessages.map((message) => ({
+                id: message._id,
+                conversationId: message.conversationId,
+                role: message.role,
+                content: message.content,
+                createdAt: message.createdAt,
+
+                ...(message.attachment
+                    ? { attachment: message.attachment }
+                    : {}),
+            })),
+        };
+
+        const jsonContent = JSON.stringify(
+            exportData,
+            null,
+            2
+        );
+
+        const fileBlob = new Blob(
+            [jsonContent],
+            { type: "application/json;charset=utf-8" }
+        );
+
+        const safeTitle = conversationTitle
+            .trim()
+            .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "")
+            .replace(/\s+/g, "-")
+            .slice(0, 80) || "conversation";
+
+        const dateSuffix = new Date().toISOString().slice(0, 10);
+
+        const downloadUrl = URL.createObjectURL(fileBlob);
+        const downloadLink = document.createElement("a");
+
+        downloadLink.href = downloadUrl;
+        downloadLink.download = `${safeTitle}-${dateSuffix}.json`;
+
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        downloadLink.remove();
+
+        window.setTimeout(() => {
+            URL.revokeObjectURL(downloadUrl);
+        }, 1000);
+
+        setError("");
+    }
+
+
+    // Keep the latest handlers and editing state available to the
+    // global keyboard listener without repeatedly registering it.
+    const keyboardShortcutsRef = useRef({
+        handleNewChat,
+        handleCancelEdit,
+        editingMessage,
+    });
+
+    keyboardShortcutsRef.current = {
+        handleNewChat,
+        handleCancelEdit,
+        editingMessage,
+    };
+
+
+    // Global keyboard shortcuts.
+    useEffect(() => {
+        function handleKeyboardShortcuts(
+            event: KeyboardEvent
+        ): void {
+            const modifierPressed =
+                event.ctrlKey || event.metaKey;
+
+            // Ctrl/Cmd + Shift + O: Create a new conversation.
+            if (
+                modifierPressed &&
+                event.shiftKey &&
+                !event.altKey &&
+                !event.repeat &&
+                event.code === "KeyO"
+            ) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+
+                void keyboardShortcutsRef.current.handleNewChat();
+
+                return;
+            }
+
+            // Ctrl/Cmd + K: Focus conversation search.
+            if (
+                modifierPressed &&
+                !event.shiftKey &&
+                !event.altKey &&
+                event.key.toLowerCase() === "k"
+            ) {
+                const searchInput =
+                    document.querySelector<HTMLInputElement>(
+                        'input[placeholder*="Search" i], input[type="search"]'
+                    );
+
+                if (searchInput) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    searchInput.focus();
+                }
+
+                return;
+            }
+
+            // Escape: Cancel message editing.
+            if (
+                event.key === "Escape" &&
+                keyboardShortcutsRef.current.editingMessage
+            ) {
+                event.preventDefault();
+
+                keyboardShortcutsRef.current.handleCancelEdit();
+            }
+        }
+
+        window.addEventListener(
+            "keydown",
+            handleKeyboardShortcuts,
+            true
+        );
+
+        return () => {
+            window.removeEventListener(
+                "keydown",
+                handleKeyboardShortcuts,
+                true
+            );
+        };
+    }, []);
+
+
     const hasActiveConversation = Boolean(activeConversationId);
 
     const activeConversation = conversations.find(
@@ -922,9 +1131,11 @@ function Dashboard() {
             conversations={conversations}
             activeConversationId={activeConversationId}
             conversationsLoading={conversationsLoading}
+            conversationsError={conversationsError}
             creatingConversation={creatingConversation}
             onNewChat={handleNewChat}
             onSelectConversation={handleSelectConversation}
+            onRetryConversations={loadConversations}
             onRenameConversation={handleRenameConversation}
             onDeleteConversation={handleDeleteConversation}
         >
@@ -933,7 +1144,8 @@ function Dashboard() {
                     conversationTitle={
                         activeConversation?.title ?? "New conversation"
                     }
-                    onExport={handleExportConversation}
+                    onExportMarkdown={handleExportConversation}
+                    onExportJson={handleExportConversationJson}
                     canExport={
                         hasActiveConversation &&
                         messages.length > 0 &&
@@ -978,6 +1190,27 @@ function Dashboard() {
                                     <div className="ml-auto h-12 w-2/3 animate-pulse rounded-2xl bg-white/[0.06]" />
                                     <div className="h-20 w-3/4 animate-pulse rounded-2xl bg-white/[0.06]" />
                                     <div className="ml-auto h-12 w-1/2 animate-pulse rounded-2xl bg-white/[0.06]" />
+                                </div>
+                            ) : messagesLoadError ? (
+                                <div className="flex flex-1 items-center justify-center py-20 text-center">
+                                    <div>
+                                        <h2 className="text-lg font-medium text-zinc-300">
+                                            Couldn't load this conversation
+                                        </h2>
+
+                                        <p className="mt-2 text-sm text-zinc-500">
+                                            {messagesLoadError}
+                                        </p>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleRetryMessages()}
+                                            className="mx-auto mt-4 inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-violet-500"
+                                        >
+                                            <RefreshCw size={14} />
+                                            Retry
+                                        </button>
+                                    </div>
                                 </div>
                             ) : messages.length === 0 ? (
                                 <div className="flex flex-1 items-center justify-center py-20 text-center">
