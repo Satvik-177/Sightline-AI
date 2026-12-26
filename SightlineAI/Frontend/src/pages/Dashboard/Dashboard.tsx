@@ -67,6 +67,9 @@ function Dashboard() {
     const [creatingConversation, setCreatingConversation] = useState(false);
     const [isSending, setIsSending] = useState(false);
 
+    // Stores the prompt selected from the WelcomeScreen suggestion cards.
+    const [suggestedPrompt, setSuggestedPrompt] = useState("");
+
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(
         null
     );
@@ -87,6 +90,12 @@ function Dashboard() {
     const messageContentRefs = useRef(
         new Map<string, HTMLDivElement>()
     );
+
+
+    // Clear the selected prompt after ChatInput has applied it.
+    const handlePromptApplied = useCallback(() => {
+        setSuggestedPrompt("");
+    }, []);
 
 
     // Load conversations when Dashboard mounts or when retry is requested.
@@ -1196,7 +1205,9 @@ function Dashboard() {
 
                 {!hasActiveConversation ? (
                     <div className="min-h-0 flex-1 overflow-y-auto">
-                        <WelcomeScreen />
+                        <WelcomeScreen
+                            onSelectPrompt={setSuggestedPrompt}
+                        />
                     </div>
                 ) : (
                     <div
@@ -1480,6 +1491,8 @@ function Dashboard() {
                         isLoading={isSending || messagesLoading}
                         editingMessage={editingMessage}
                         onCancelEdit={handleCancelEdit}
+                        suggestedPrompt={suggestedPrompt}
+                        onPromptApplied={handlePromptApplied}
                     />
                 </div>
 

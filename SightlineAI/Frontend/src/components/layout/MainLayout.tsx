@@ -36,6 +36,7 @@ function MainLayout({
     onDeleteConversation,
 }: MainLayoutProps) {
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
     useEffect(() => {
         function handleOpenSidebar() {
@@ -83,9 +84,12 @@ function MainLayout({
         onSelectConversation(conversationId);
     }
 
+    function handleToggleSidebar() {
+        setSidebarCollapsed((previous) => !previous);
+    }
+
     return (
         <div className="flex h-[100dvh] w-full overflow-hidden bg-[#09090b] text-zinc-100">
-
             {mobileSidebarOpen && (
                 <button
                     type="button"
@@ -102,6 +106,8 @@ function MainLayout({
                 conversationsError={conversationsError}
                 creatingConversation={creatingConversation}
                 mobileOpen={mobileSidebarOpen}
+                collapsed={sidebarCollapsed}
+                onToggleCollapse={handleToggleSidebar}
                 onCloseMobile={() => setMobileSidebarOpen(false)}
                 onNewChat={handleNewChat}
                 onSelectConversation={handleSelectConversation}

@@ -1,14 +1,25 @@
-
 import {
     Activity,
     Command,
     Sparkles,
 } from "lucide-react";
 
-function WelcomeScreen() {
+interface WelcomeScreenProps {
+    onSelectPrompt: (prompt: string) => void;
+}
+
+function WelcomeScreen({
+    onSelectPrompt,
+}: WelcomeScreenProps) {
+    const prompts = {
+        explore:
+            "I have an idea that I'd like to explore. Help me break it down, understand its key concepts, discover possibilities, and identify practical applications.",
+        solve:
+            "I have a problem that I'd like to solve. Help me understand the issue, analyze possible causes, and work towards a practical solution.",
+    };
+
     return (
         <div className="flex flex-1 flex-col items-center justify-center px-5 py-12">
-
             <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-violet-400/20 bg-violet-500/10 shadow-[0_0_60px_rgba(139,92,246,0.12)]">
                 <Sparkles size={29} className="text-violet-300" />
             </div>
@@ -32,8 +43,11 @@ function WelcomeScreen() {
 
             {/* Suggestion Cards */}
             <div className="mt-12 grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2">
-
-                <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4 transition hover:border-violet-400/30 hover:bg-white/[0.045]">
+                <button
+                    type="button"
+                    onClick={() => onSelectPrompt(prompts.explore)}
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4 text-left transition hover:border-violet-400/30 hover:bg-white/[0.045] focus:outline-none focus:ring-2 focus:ring-violet-500/50"
+                >
                     <Command size={18} className="mb-3 text-violet-400" />
 
                     <p className="text-sm font-medium text-zinc-200">
@@ -43,9 +57,13 @@ function WelcomeScreen() {
                     <p className="mt-1 text-xs leading-5 text-zinc-500">
                         Break down complex topics and discover new possibilities.
                     </p>
-                </div>
+                </button>
 
-                <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4 transition hover:border-violet-400/30 hover:bg-white/[0.045]">
+                <button
+                    type="button"
+                    onClick={() => onSelectPrompt(prompts.solve)}
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-4 text-left transition hover:border-violet-400/30 hover:bg-white/[0.045] focus:outline-none focus:ring-2 focus:ring-violet-500/50"
+                >
                     <Activity size={18} className="mb-3 text-violet-400" />
 
                     <p className="text-sm font-medium text-zinc-200">
@@ -55,7 +73,7 @@ function WelcomeScreen() {
                     <p className="mt-1 text-xs leading-5 text-zinc-500">
                         Get help with coding, debugging and technical challenges.
                     </p>
-                </div>
+                </button>
             </div>
         </div>
     );

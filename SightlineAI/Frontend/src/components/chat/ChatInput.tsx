@@ -5,7 +5,7 @@ import {
     FileText,
     Plus,
     Square,
-    X
+    X,
 } from "lucide-react";
 
 interface EditingMessage {
@@ -21,6 +21,8 @@ interface ChatInputProps {
     isLoading: boolean;
     editingMessage: EditingMessage | null;
     onCancelEdit: () => void;
+    suggestedPrompt: string;
+    onPromptApplied: () => void;
 }
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -29,7 +31,7 @@ const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = [
     "image/jpeg",
     "image/png",
-    "image/webp"
+    "image/webp",
 ];
 
 const ALLOWED_DOCUMENT_TYPES = [
@@ -45,6 +47,8 @@ function ChatInput({
     isLoading,
     editingMessage,
     onCancelEdit,
+    suggestedPrompt,
+    onPromptApplied,
 }: ChatInputProps) {
     const [message, setMessage] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -67,6 +71,27 @@ function ChatInput({
     useEffect(() => {
         setMessage(editingMessage?.content ?? "");
     }, [editingMessage?._id, editingMessage?.content]);
+
+    // Populate the composer when a landing-page suggestion is selected.
+    useEffect(() => {
+        if (!suggestedPrompt) {
+            return;
+        }
+
+        if (isEditing || isGenerating) {
+            onPromptApplied();
+            return;
+        }
+
+        setMessage(suggestedPrompt);
+        setAttachmentError("");
+        onPromptApplied();
+    }, [
+        suggestedPrompt,
+        isEditing,
+        isGenerating,
+        onPromptApplied,
+    ]);
 
     // Generate a preview URL only for image attachments.
     useEffect(() => {
@@ -251,7 +276,6 @@ function ChatInput({
     return (
         <div className="w-full px-6 pb-7">
             <div className="mx-auto w-full max-w-3xl">
-
                 <form
                     onSubmit={(event) => {
                         event.preventDefault();
