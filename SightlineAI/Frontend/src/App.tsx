@@ -10,6 +10,7 @@ import AuthProvider, { useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 
 import Dashboard from "./pages/Dashboard/Dashboard";
+import Overview from "./pages/Overview/Overview";
 import Login from "./pages/Login/Login";
 import Signup from "./pages/Signup/Signup";
 
@@ -57,6 +58,15 @@ function AppRoutes() {
                 element={
                     <ProtectedRoute>
                         <Dashboard />
+                    </ProtectedRoute>
+                }
+            />
+
+            <Route
+                path="/overview"
+                element={
+                    <ProtectedRoute>
+                        <Overview />
                     </ProtectedRoute>
                 }
             />

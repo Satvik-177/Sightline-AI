@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import MainLayout from "../../components/layout/MainLayout";
 import ChatHeader from "../../components/chat/ChatHeader";
@@ -32,7 +33,6 @@ import {
     type ChatMessage,
 } from "../../services/conversation.service";
 
-
 function formatFileSize(bytes: number): string {
     if (bytes < 1024) {
         return `${bytes} B`;
@@ -47,6 +47,9 @@ function formatFileSize(bytes: number): string {
 
 
 function Dashboard() {
+    const location = useLocation();
+    const navigate = useNavigate();
+
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [messages, setMessages] = useState<ChatMessage[]>([]);
 
@@ -238,39 +241,66 @@ function Dashboard() {
 
 
     // Select a conversation and load its messages.
-    async function handleSelectConversation(conversationId: string) {
-        if (
-            conversationId === activeConversationId ||
-            isSending ||
-            messagesLoading
-        ) {
+    const handleSelectConversation = useCallback(
+        async (conversationId: string) => {
+            navigate("/", { replace: true, state: null });
+
+            if (
+                conversationId === activeConversationId ||
+                isSending ||
+                messagesLoading
+            ) {
+                return;
+            }
+
+            try {
+                shouldAutoScrollRef.current = true;
+
+                setEditingMessage(null);
+                setActiveConversationId(conversationId);
+                setMessages([]);
+                setMessagesLoadError("");
+                setMessagesLoading(true);
+                setError("");
+
+                const conversationMessages =
+                    await getConversationMessages(conversationId);
+
+                setMessages(conversationMessages);
+            } catch (loadError) {
+                console.error(
+                    "Conversation messages loading failed:",
+                    loadError
+                );
+
+                setMessagesLoadError(
+                    "Unable to load messages for this conversation."
+                );
+            } finally {
+                setMessagesLoading(false);
+            }
+        },
+        [
+            activeConversationId,
+            isSending,
+            messagesLoading,
+            navigate,
+        ]
+    );
+
+
+    // Open a conversation passed from the Overview page.
+    useEffect(() => {
+        const conversationId = (
+            location.state as { openConversationId?: string } | null
+        )?.openConversationId;
+
+        if (!conversationId) {
             return;
         }
 
-        try {
-            shouldAutoScrollRef.current = true;
-
-            setEditingMessage(null);
-            setActiveConversationId(conversationId);
-            setMessages([]);
-            setMessagesLoadError("");
-            setMessagesLoading(true);
-            setError("");
-
-            const conversationMessages =
-                await getConversationMessages(conversationId);
-
-            setMessages(conversationMessages);
-        } catch (loadError) {
-            console.error("Conversation messages loading failed:", loadError);
-
-            setMessagesLoadError(
-                "Unable to load messages for this conversation."
-            );
-        } finally {
-            setMessagesLoading(false);
-        }
-    }
+        void handleSelectConversation(conversationId);
+    }, [location.state, handleSelectConversation]);
 
 
     // Retry loading messages for the active conversation.

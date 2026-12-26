@@ -1,8 +1,8 @@
 
 import { useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import {
-    Activity,
     Bot,
     ChevronDown,
     CircleHelp,
@@ -23,6 +23,7 @@ import type { Conversation } from "../../services/conversation.service";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
 import SettingsModal from "./SettingsModal";
+import HelpModal from "./HelpModal";
 import ConversationHistoryControls from "./ConversationHistoryControls";
 
 interface SidebarProps {
@@ -109,7 +110,11 @@ function Sidebar({
     const { user } = useAuth();
     const { theme } = useTheme();
 
+    const navigate = useNavigate();
+    const location = useLocation();
+
     const isDark = theme === "dark";
+    const isOverviewActive = location.pathname === "/overview";
 
     const [searchQuery, setSearchQuery] = useState("");
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -119,6 +124,7 @@ function Sidebar({
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const [actionError, setActionError] = useState("");
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [helpOpen, setHelpOpen] = useState(false);
 
     const conversationGroups = useMemo(() => {
         const filteredConversations = [...conversations]
@@ -225,6 +231,19 @@ function Sidebar({
     function handleConversationSelect(conversationId: string) {
         onCloseMobile();
         onSelectConversation(conversationId);
+    }
+
+    function handleOpenOverview() {
+        onCloseMobile();
+
+        if (!isOverviewActive) {
+            navigate("/overview");
+        }
+    }
+
+    function handleOpenHelp() {
+        setHelpOpen(true);
+        onCloseMobile();
     }
 
     const sidebarClass = isDark
@@ -337,9 +356,13 @@ function Sidebar({
 
                     <button
                         type="button"
-                        className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm transition ${secondaryText} ${hoverClass}`}
+                        onClick={handleOpenOverview}
+                        className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm transition ${
+                            isOverviewActive
+                                ? "bg-violet-500/10 text-violet-500"
+                                : `${secondaryText} ${hoverClass}`
+                        }`}
                     >
-                        <Activity size={16} />
                         Overview
                     </button>
                 </div>
@@ -620,6 +643,7 @@ function Sidebar({
 
                     <button
                         type="button"
+                        onClick={handleOpenHelp}
                         className={`flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm transition ${secondaryText} ${hoverClass}`}
                     >
                         <CircleHelp size={16} />
@@ -656,6 +680,12 @@ function Sidebar({
             {settingsOpen && (
                 <SettingsModal
                     onClose={() => setSettingsOpen(false)}
+                />
+            )}
+
+            {helpOpen && (
+                <HelpModal
+                    onClose={() => setHelpOpen(false)}
                 />
             )}
         </>
