@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -54,6 +53,11 @@ interface SidebarProps {
 type ConversationGroup = {
     title: string;
     conversations: Conversation[];
+};
+
+type PendingDelete = {
+    id: string;
+    title: string;
 };
 
 function getConversationGroup(dateString: string): string {
@@ -132,6 +136,8 @@ function Sidebar({
     const [editingTitle, setEditingTitle] = useState("");
     const [savingRename, setSavingRename] = useState(false);
     const [deletingId, setDeletingId] = useState<string | null>(null);
+    const [pendingDelete, setPendingDelete] =
+        useState<PendingDelete | null>(null);
     const [actionError, setActionError] = useState("");
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [helpOpen, setHelpOpen] = useState(false);
@@ -163,17 +169,29 @@ function Sidebar({
         document.addEventListener("keydown", handleEscape);
 
         return () => {
-            document.removeEventListener(
-                "pointerdown",
-                handleOutsideClick
-            );
-
-            document.removeEventListener(
-                "keydown",
-                handleEscape
-            );
+            document.removeEventListener("pointerdown", handleOutsideClick);
+            document.removeEventListener("keydown", handleEscape);
         };
     }, [openMenuId]);
+
+    // Close the delete confirmation dialog with Escape.
+    useEffect(() => {
+        if (!pendingDelete) {
+            return;
+        }
+
+        function handleEscape(event: KeyboardEvent) {
+            if (event.key === "Escape" && !deletingId) {
+                setPendingDelete(null);
+            }
+        }
+
+        document.addEventListener("keydown", handleEscape);
+
+        return () => {
+            document.removeEventListener("keydown", handleEscape);
+        };
+    }, [pendingDelete, deletingId]);
 
     const conversationGroups = useMemo(() => {
         const filteredConversations = [...conversations]
@@ -274,6 +292,27 @@ function Sidebar({
         } finally {
             setDeletingId(null);
         }
+    }
+
+    function handleRequestDelete(conversation: Conversation) {
+        setOpenMenuId(null);
+        setActionError("");
+
+        setPendingDelete({
+            id: conversation._id,
+            title: conversation.title || "New Conversation",
+        });
+    }
+
+    async function handleConfirmDelete() {
+        if (!pendingDelete || deletingId) {
+            return;
+        }
+
+        const conversationId = pendingDelete.id;
+
+        setPendingDelete(null);
+        await handleDelete(conversationId);
     }
 
     function handleNewChatClick() {
@@ -890,8 +929,8 @@ function Sidebar({
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() =>
-                                                                                        void handleDelete(
-                                                                                            conversation._id
+                                                                                        handleRequestDelete(
+                                                                                            conversation
                                                                                         )
                                                                                     }
                                                                                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-400 transition hover:bg-red-500/10 hover:text-red-300"
@@ -994,6 +1033,110 @@ function Sidebar({
                     </button>
                 </div>
             </aside>
+
+            {/* Delete Confirmation Dialog */}
+            {pendingDelete && (
+                <div
+                    className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 px-4 py-6 backdrop-blur-[3px]"
+                    onMouseDown={(event) => {
+                        if (
+                            event.target === event.currentTarget &&
+                            !deletingId
+                        ) {
+                            setPendingDelete(null);
+                        }
+                    }}
+                >
+                    <div
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="delete-dialog-title"
+                        aria-describedby="delete-dialog-description"
+                        className={`w-full max-w-[420px] overflow-hidden rounded-2xl border shadow-2xl ${
+                            isDark
+                                ? "border-white/[0.08] bg-[#18181b] text-zinc-100"
+                                : "border-zinc-200 bg-white text-zinc-900"
+                        }`}
+                    >
+                        <div className="p-6">
+                            <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-red-500/10 text-red-500">
+                                <Trash2 size={21} />
+                            </div>
+
+                            <h2
+                                id="delete-dialog-title"
+                                className="text-lg font-semibold tracking-tight"
+                            >
+                                Delete conversation?
+                            </h2>
+
+                            <p
+                                id="delete-dialog-description"
+                                className={`mt-2 text-sm leading-6 ${
+                                    isDark
+                                        ? "text-zinc-400"
+                                        : "text-zinc-500"
+                                }`}
+                            >
+                                Are you sure you want to delete{" "}
+                                <span
+                                    className={`font-medium ${
+                                        isDark
+                                            ? "text-zinc-200"
+                                            : "text-zinc-700"
+                                    }`}
+                                >
+                                    "{pendingDelete.title}"
+                                </span>
+                                ? This action cannot be undone.
+                            </p>
+                        </div>
+
+                        <div
+                            className={`flex items-center justify-end gap-3 border-t px-6 py-4 ${
+                                isDark
+                                    ? "border-white/[0.06] bg-white/[0.02]"
+                                    : "border-zinc-100 bg-zinc-50"
+                            }`}
+                        >
+                            <button
+                                type="button"
+                                disabled={Boolean(deletingId)}
+                                onClick={() => setPendingDelete(null)}
+                                className={`rounded-lg px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                                    isDark
+                                        ? "text-zinc-300 hover:bg-white/[0.06]"
+                                        : "text-zinc-600 hover:bg-zinc-200"
+                                }`}
+                            >
+                                Cancel
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={Boolean(deletingId)}
+                                onClick={() => void handleConfirmDelete()}
+                                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                                {deletingId ? (
+                                    <>
+                                        <RefreshCw
+                                            size={14}
+                                            className="animate-spin"
+                                        />
+                                        Deleting...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Trash2 size={14} />
+                                        Delete
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {settingsOpen && (
                 <SettingsModal

@@ -866,18 +866,9 @@ function Dashboard() {
     }
 
 
-    // Delete a conversation and its messages.
     async function handleDeleteConversation(
         conversationId: string
     ): Promise<void> {
-        const confirmed = window.confirm(
-            "Are you sure you want to delete this conversation? This action cannot be undone."
-        );
-
-        if (!confirmed) {
-            return;
-        }
-
         try {
             await removeConversation(conversationId);
 
