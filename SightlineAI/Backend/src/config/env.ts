@@ -1,7 +1,8 @@
+
 import "dotenv/config";
 import { z } from "zod";
 
-const envSchema = z.object({
+export const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
@@ -11,7 +12,7 @@ const envSchema = z.object({
   GROQ_API_KEY: z.string().min(1),
 
   GROQ_MODEL: z.string().min(1),
-  
+
   MONGODB_URI: z.string().optional(),
 
   CLIENT_ORIGIN: z.string().default("http://localhost:5173"),
@@ -25,7 +26,6 @@ const envSchema = z.object({
   QDRANT_API_KEY: z.string().min(1),
 
   REDIS_URL: z.string().url().default("redis://127.0.0.1:6379")
-  
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

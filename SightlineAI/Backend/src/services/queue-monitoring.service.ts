@@ -1,4 +1,3 @@
-
 import { embeddingQueue } from "../queues/embedding.queue.js";
 import { queueRedis } from "../config/queueRedis.js";
 import { isEmbeddingWorkerRunning } from "../workers/embedding.worker.js";
@@ -70,6 +69,9 @@ export async function getEmbeddingQueueHealth(): Promise<EmbeddingQueueHealth> {
     const queueAvailable =
         pausedResult.status === "fulfilled";
 
+    const queuePaused =
+        queueAvailable && pausedResult.value;
+
     const countsAvailable =
         countsResult.status === "fulfilled";
 
@@ -89,6 +91,7 @@ export async function getEmbeddingQueueHealth(): Promise<EmbeddingQueueHealth> {
     const healthy =
         redisConnected &&
         queueAvailable &&
+        !queuePaused &&
         countsAvailable &&
         workerRunning;
 
@@ -100,7 +103,7 @@ export async function getEmbeddingQueueHealth(): Promise<EmbeddingQueueHealth> {
             : "unavailable",
 
         queue: queueAvailable
-            ? pausedResult.value
+            ? queuePaused
                 ? "paused"
                 : "running"
             : "unavailable",

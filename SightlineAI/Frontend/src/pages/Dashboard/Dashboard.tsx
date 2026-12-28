@@ -1,10 +1,10 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     Check,
     Copy,
     Download,
     FileText,
+    ImageOff,
     Pencil,
     RefreshCw,
 } from "lucide-react";
@@ -32,6 +32,16 @@ import {
     type Conversation,
     type ChatMessage,
 } from "../../services/conversation.service";
+
+import {
+    loadImagePreview,
+    saveImagePreview,
+} from "../../utils/imagePreviewStore";
+
+type LocalImagePreview = {
+    url: string;
+    filename: string;
+};
 
 function formatFileSize(bytes: number): string {
     if (bytes < 1024) {
@@ -82,6 +92,18 @@ function Dashboard() {
 
     const [error, setError] = useState("");
 
+    // Image previews of uploaded images, keyed by message ID. They are
+    // created from the uploaded File and restored from IndexedDB after
+    // a refresh, so no backend image endpoint is needed.
+    const [localImagePreviews, setLocalImagePreviews] = useState<
+        Record<string, LocalImagePreview>
+    >({});
+
+    const localImagePreviewsRef = useRef<Map<string, string>>(new Map());
+
+    // Message IDs already looked up in IndexedDB (avoids repeated reads).
+    const checkedPreviewIdsRef = useRef<Set<string>>(new Set());
+
     const chatScrollRef = useRef<HTMLDivElement>(null);
     const shouldAutoScrollRef = useRef(true);
 
@@ -90,6 +112,92 @@ function Dashboard() {
     const messageContentRefs = useRef(
         new Map<string, HTMLDivElement>()
     );
+
+
+    // Release image previews when the active conversation changes.
+    useEffect(() => {
+        for (const previewUrl of localImagePreviewsRef.current.values()) {
+            URL.revokeObjectURL(previewUrl);
+        }
+
+        localImagePreviewsRef.current.clear();
+        checkedPreviewIdsRef.current.clear();
+        setLocalImagePreviews({});
+    }, [activeConversationId]);
+
+
+    // Restore image previews of saved messages from IndexedDB.
+    useEffect(() => {
+        if (!activeConversationId) {
+            return;
+        }
+
+        let cancelled = false;
+
+        const idsToCheck = messages
+            .filter(
+                (message) =>
+                    message.role === "user" &&
+                    !message._id.startsWith("temp-") &&
+                    !localImagePreviewsRef.current.has(message._id) &&
+                    !checkedPreviewIdsRef.current.has(message._id)
+            )
+            .map((message) => message._id);
+
+        if (idsToCheck.length === 0) {
+            return;
+        }
+
+        async function restorePreviews(): Promise<void> {
+            for (const messageId of idsToCheck) {
+                checkedPreviewIdsRef.current.add(messageId);
+
+                const stored = await loadImagePreview(messageId);
+
+                if (cancelled) {
+                    return;
+                }
+
+                if (!stored) {
+                    continue;
+                }
+
+                if (localImagePreviewsRef.current.has(messageId)) {
+                    continue;
+                }
+
+                const previewUrl = URL.createObjectURL(stored.blob);
+
+                localImagePreviewsRef.current.set(messageId, previewUrl);
+
+                setLocalImagePreviews((previous) => ({
+                    ...previous,
+                    [messageId]: {
+                        url: previewUrl,
+                        filename: stored.filename,
+                    },
+                }));
+            }
+        }
+
+        void restorePreviews();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [messages, activeConversationId]);
+
+
+    // Release all remaining preview URLs when Dashboard unmounts.
+    useEffect(() => {
+        return () => {
+            for (const previewUrl of localImagePreviewsRef.current.values()) {
+                URL.revokeObjectURL(previewUrl);
+            }
+
+            localImagePreviewsRef.current.clear();
+        };
+    }, []);
 
 
     // Clear the selected prompt after ChatInput has applied it.
@@ -510,17 +618,66 @@ function Dashboard() {
                 return;
             }
 
-            setMessages((previous) => [
-                ...previous,
+            // Create a local preview from the uploaded file so the image
+            // is visible right away, and keep a copy in IndexedDB so it
+            // is still visible after a page refresh.
+            const userMessageId = result.userMessage?._id;
+
+            if (userMessageId) {
+                const previewUrl = URL.createObjectURL(image);
+
+                const previousPreviewUrl =
+                    localImagePreviewsRef.current.get(userMessageId);
+
+                if (previousPreviewUrl) {
+                    URL.revokeObjectURL(previousPreviewUrl);
+                }
+
+                localImagePreviewsRef.current.set(
+                    userMessageId,
+                    previewUrl
+                );
+
+                checkedPreviewIdsRef.current.add(userMessageId);
+
+                setLocalImagePreviews((previous) => ({
+                    ...previous,
+                    [userMessageId]: {
+                        url: previewUrl,
+                        filename: image.name,
+                    },
+                }));
+
+                void saveImagePreview(userMessageId, image, image.name);
+            }
+
+            // Never let a message without an ID reach the state.
+            const newMessages = [
                 result.userMessage,
                 result.assistantMessage,
-            ]);
+            ].filter((message) => message && message._id);
+
+            setMessages((previous) => [...previous, ...newMessages]);
 
             const savedMessages = await getConversationMessages(
                 conversationId
             );
 
-            setMessages(savedMessages);
+            // Preserve the attachment from the upload response if the
+            // conversation history cache has not yet been refreshed.
+            const messagesWithImageAttachment = savedMessages.map(
+                (savedMessage) =>
+                    savedMessage._id === result.userMessage?._id &&
+                    !savedMessage.attachment &&
+                    result.userMessage.attachment
+                        ? {
+                              ...savedMessage,
+                              attachment: result.userMessage.attachment,
+                          }
+                        : savedMessage
+            );
+
+            setMessages(messagesWithImageAttachment);
 
             try {
                 const updatedConversations = await getConversations();
@@ -611,11 +768,12 @@ function Dashboard() {
                 return;
             }
 
-            setMessages((previous) => [
-                ...previous,
+            const newMessages = [
                 result.userMessage,
                 result.assistantMessage,
-            ]);
+            ].filter((message) => message && message._id);
+
+            setMessages((previous) => [...previous, ...newMessages]);
 
             const savedMessages = await getConversationMessages(
                 conversationId
@@ -866,6 +1024,8 @@ function Dashboard() {
     }
 
 
+    // Delete a conversation and its messages.
+    // The confirmation dialog is handled by the Sidebar component.
     async function handleDeleteConversation(
         conversationId: string
     ): Promise<void> {
@@ -1283,6 +1443,23 @@ function Dashboard() {
 
                                     const attachment = message.attachment;
 
+                                    const localPreview =
+                                        localImagePreviews[message._id];
+
+                                    const imageSource = localPreview?.url;
+
+                                    const imageFilename =
+                                        attachment?.filename ||
+                                        localPreview?.filename ||
+                                        "Uploaded image";
+
+                                    const isImageAttachment =
+                                        Boolean(localPreview) ||
+                                        Boolean(
+                                            attachment &&
+                                            attachment.mimeType.startsWith("image/")
+                                        );
+
                                     const isDocumentAttachment =
                                         Boolean(
                                             attachment &&
@@ -1309,6 +1486,32 @@ function Dashboard() {
                                                         : "items-start"
                                                 }`}
                                             >
+                                                {isUser && isImageAttachment && (
+                                                    <div className="mb-2 w-full max-w-[360px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#18181b]">
+                                                        {imageSource ? (
+                                                            <img
+                                                                src={imageSource}
+                                                                alt={imageFilename}
+                                                                className="block max-h-[360px] w-full object-contain"
+                                                            />
+                                                        ) : (
+                                                            <div className="flex h-28 flex-col items-center justify-center gap-2 text-xs text-zinc-500">
+                                                                <ImageOff size={20} />
+                                                                Image preview unavailable on this device
+                                                            </div>
+                                                        )}
+
+                                                        <div className="border-t border-white/[0.06] px-3 py-2">
+                                                            <p
+                                                                className="truncate text-xs text-zinc-400"
+                                                                title={imageFilename}
+                                                            >
+                                                                {imageFilename}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                )}
+
                                                 {isUser &&
                                                     isDocumentAttachment &&
                                                     attachment && (

@@ -1,92 +1,86 @@
+
 import { MCPAdapter } from "@langchain/mcp-adapters";
 import { logger } from "../utils/logger.js";
 
-const MCP_SERVERS = {
+// Use the actual tool type returned by MCPAdapter.
+export type McpTools = Awaited<
+    ReturnType<MCPAdapter["listTools"]>
+>;
 
-    langchainDocs:{
-        url:"https://docs.langchain.com/mcp"
+const MCP_SERVERS_CONFIG = {
+    servers: {
+        langchainDocs: {
+            url: "https://docs.langchain.com/mcp",
+        },
+    },
+};
+
+let adapter: MCPAdapter | null = null;
+let toolsPromise: Promise<McpTools> | null = null;
+
+export async function getMcpTools(): Promise<McpTools> {
+    if (!adapter) {
+        adapter = new MCPAdapter(MCP_SERVERS_CONFIG);
     }
+
+    if (!toolsPromise) {
+        toolsPromise = adapter
+            .listTools()
+            .then((tools) => {
+                logger.info(
+                    {
+                        toolCount: tools.length,
+                        tools: tools.map((t) => t.name),
+                    },
+                    "MCP tools discovered successfully"
+                );
+
+                return tools;
+            })
+            .catch((err) => {
+                toolsPromise = null;
+
+                logger.error(
+                    { err },
+                    "MCP tool discovery failed"
+                );
+
+                throw err;
+            });
+    }
+
+    return toolsPromise;
 }
 
-let mcpAdapter: MCPAdapter | undefined
-export type McpTools = Awaited<ReturnType<MCPAdapter["listTools"]>>
+export async function initializeMcpService(): Promise<void> {
+    try {
+        const tools = await getMcpTools();
 
-let toolsPromise: Promise<McpTools> | undefined
-
-function getMcpAdapter(): MCPAdapter{
-
-    if(!mcpAdapter){
-        mcpAdapter = new MCPAdapter({servers:MCP_SERVERS})
-        logger.info("MCP Adapter initialized")
-    }
-
-    return mcpAdapter
-}
-
-export async function getMcpTools(): Promise<McpTools>{
-
-    if(!toolsPromise){
-        toolsPromise = getMcpAdapter()
-        .listTools()
-        .then((tools)=>{
-            logger.info(
-                {
-                toolCount: tools.length,
-                tools: tools.map((tool)=>tool.name)
-                },
-
-                "MCP tools discovered successfully"
-            )
-
-            return tools
-        })
-
-        .catch((error:unknown)=>{
-            toolsPromise = undefined;
-
-            logger.error({err:error}, "MCP tool discovery failed")
-
-            throw error
+        logger.info({
+            toolCount: tools.length,
+            toolNames: tools.map((t) => t.name),
         });
+    } catch (err) {
+        logger.warn(
+            { err },
+            "MCP initialization failed; normal AI responses remain available"
+        );
     }
-
-    return toolsPromise
 }
 
-export async function initializeMcpService():Promise<void>{
+export async function closeMcpAdapter(): Promise<void> {
+    if (!adapter) {
+        return;
+    }
 
-    try{
-        const tools = await getMcpTools()
+    try {
+        await adapter.close();
 
         logger.info(
-            {
-                toolCount:tools.length,
-                toolNames:tools.map((tool)=>tool.name)
-            }
-        )
-
-    }
-
-    catch(error){
-
-        logger.warn(
-            {err:error},
-            "MCP initialization failed; normal AI responses remain available"
-        )
+            "MCP adapter connections closed"
+        );
+    } finally {
+        adapter = null;
+        toolsPromise = null;
     }
 }
-
-
-export async function closeMcpAdapter():Promise<void>{
-
-    if(mcpAdapter){
-
-        await mcpAdapter.close()
-
-        mcpAdapter:undefined;
-        toolsPromise:undefined;
-
-        logger.info("MCP adter connections closed")
-    }
-}
-

@@ -1,22 +1,32 @@
-import { StateGraph, MessagesAnnotation, START, END } from "@langchain/langgraph";
+
+import {
+    StateGraph,
+    MessagesAnnotation,
+    START,
+    END,
+} from "@langchain/langgraph";
+
 import {
     ToolNode,
-    toolsCondition
+    toolsCondition,
 } from "@langchain/langgraph/prebuilt";
 
 import type { BaseMessage } from "@langchain/core/messages";
 
 import {
     generateAiResponse,
-    generateAiResponseWithTools
+    generateAiResponseWithTools,
 } from "./ai.service.js";
 
-import { getMcpTools, type McpTools } from "./mcp.service.js";
+import {
+    getMcpTools,
+    type McpTools,
+} from "./mcp.service.js";
+
 import { logger } from "../utils/logger.js";
 
 
 function extractResponseText(content: unknown): string {
-
     if (typeof content === "string") {
         return content;
     }
@@ -42,18 +52,16 @@ function extractResponseText(content: unknown): string {
 
 // Create the MCP tool-calling workflow.
 function createMcpAgentGraph(tools: McpTools) {
-
     const agentNode = async (
         state: { messages: BaseMessage[] }
     ) => {
-
         const response = await generateAiResponseWithTools(
             state.messages,
             tools
         );
 
         return {
-            messages: [response]
+            messages: [response],
         };
     };
 
@@ -83,9 +91,7 @@ let cachedGraph:
 export async function generateMcpAwareResponse(
     messages: BaseMessage[]
 ): Promise<string> {
-
     try {
-
         if (!cachedTools) {
             cachedTools = await getMcpTools();
         }
@@ -110,7 +116,9 @@ export async function generateMcpAwareResponse(
             throw new Error("MCP agent returned no messages.");
         }
 
-        const response = extractResponseText(lastMessage.content).trim();
+        const response = extractResponseText(
+            lastMessage.content
+        ).trim();
 
         if (!response) {
             throw new Error("MCP agent returned an empty response.");
@@ -119,7 +127,6 @@ export async function generateMcpAwareResponse(
         return response;
 
     } catch (error) {
-
         logger.warn(
             { err: error },
             "MCP agent failed; falling back to normal AI response"

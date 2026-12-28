@@ -1,4 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import type {
+    CSSProperties,
+    MouseEvent as ReactMouseEvent,
+    PointerEvent as ReactPointerEvent,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import {
@@ -36,7 +42,9 @@ interface SidebarProps {
     creatingConversation: boolean;
     mobileOpen: boolean;
     collapsed: boolean;
+    sidebarWidth: number;
     onToggleCollapse: () => void;
+    onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
     onCloseMobile: () => void;
     onNewChat: () => void;
     onSelectConversation: (conversationId: string) => void;
@@ -59,6 +67,16 @@ type PendingDelete = {
     id: string;
     title: string;
 };
+
+type MenuPosition = {
+    top: number;
+    left: number;
+};
+
+// Approximate size of the options menu, used to decide whether it
+// should open downwards or upwards.
+const OPTIONS_MENU_WIDTH = 144;
+const OPTIONS_MENU_HEIGHT = 88;
 
 function getConversationGroup(dateString: string): string {
     const date = new Date(dateString);
@@ -110,7 +128,9 @@ function Sidebar({
     creatingConversation,
     mobileOpen,
     collapsed,
+    sidebarWidth,
     onToggleCollapse,
+    onResizeStart,
     onCloseMobile,
     onNewChat,
     onSelectConversation,
@@ -132,6 +152,8 @@ function Sidebar({
 
     const [searchQuery, setSearchQuery] = useState("");
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+    const [menuPosition, setMenuPosition] =
+        useState<MenuPosition | null>(null);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editingTitle, setEditingTitle] = useState("");
     const [savingRename, setSavingRename] = useState(false);
@@ -142,7 +164,40 @@ function Sidebar({
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [helpOpen, setHelpOpen] = useState(false);
 
-    // Close the options menu when clicking or tapping outside it.
+    function closeOptionsMenu() {
+        setOpenMenuId(null);
+        setMenuPosition(null);
+    }
+
+    // Open the options menu next to the clicked button. The menu is
+    // rendered in a portal with fixed positioning, so the scrollable
+    // conversation list can never clip it.
+    function handleToggleOptionsMenu(
+        event: ReactMouseEvent<HTMLButtonElement>,
+        conversationId: string
+    ) {
+        if (openMenuId === conversationId) {
+            closeOptionsMenu();
+            return;
+        }
+
+        const rect = event.currentTarget.getBoundingClientRect();
+
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const openUpwards = spaceBelow < OPTIONS_MENU_HEIGHT + 8;
+
+        setMenuPosition({
+            top: openUpwards
+                ? Math.max(8, rect.top - OPTIONS_MENU_HEIGHT - 4)
+                : rect.bottom + 4,
+            left: Math.max(8, rect.right - OPTIONS_MENU_WIDTH),
+        });
+
+        setOpenMenuId(conversationId);
+    }
+
+    // Close the options menu when clicking or tapping outside it,
+    // pressing Escape, or resizing the window.
     useEffect(() => {
         if (!openMenuId) {
             return;
@@ -156,21 +211,30 @@ function Sidebar({
                 !target.closest("[data-conversation-menu]")
             ) {
                 setOpenMenuId(null);
+                setMenuPosition(null);
             }
         }
 
         function handleEscape(event: KeyboardEvent) {
             if (event.key === "Escape") {
                 setOpenMenuId(null);
+                setMenuPosition(null);
             }
+        }
+
+        function handleResize() {
+            setOpenMenuId(null);
+            setMenuPosition(null);
         }
 
         document.addEventListener("pointerdown", handleOutsideClick);
         document.addEventListener("keydown", handleEscape);
+        window.addEventListener("resize", handleResize);
 
         return () => {
             document.removeEventListener("pointerdown", handleOutsideClick);
             document.removeEventListener("keydown", handleEscape);
+            window.removeEventListener("resize", handleResize);
         };
     }, [openMenuId]);
 
@@ -247,6 +311,13 @@ function Sidebar({
         0
     );
 
+    // The conversation whose options menu is currently open.
+    const menuConversation = openMenuId
+        ? conversations.find(
+              (conversation) => conversation._id === openMenuId
+          )
+        : undefined;
+
     async function handleSaveRename(conversationId: string) {
         const trimmedTitle = editingTitle.trim();
 
@@ -279,7 +350,7 @@ function Sidebar({
             return;
         }
 
-        setOpenMenuId(null);
+        closeOptionsMenu();
         setActionError("");
 
         try {
@@ -295,7 +366,7 @@ function Sidebar({
     }
 
     function handleRequestDelete(conversation: Conversation) {
-        setOpenMenuId(null);
+        closeOptionsMenu();
         setActionError("");
 
         setPendingDelete({
@@ -333,6 +404,11 @@ function Sidebar({
         }
     }
 
+    function handleOpenSettings() {
+        setSettingsOpen(true);
+        onCloseMobile();
+    }
+
     function handleOpenHelp() {
         setHelpOpen(true);
         onCloseMobile();
@@ -354,17 +430,35 @@ function Sidebar({
         ? "hover:bg-white/[0.04] hover:text-zinc-200"
         : "hover:bg-zinc-100 hover:text-zinc-900";
 
+    // Desktop width comes from a CSS variable so the mobile drawer
+    // keeps its fixed 280px width.
+    const sidebarStyle = {
+        "--sidebar-width": `${sidebarWidth}px`,
+    } as CSSProperties;
+
     return (
         <>
             <aside
-                className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[280px] shrink-0 flex-col border-r transition-[transform,width] duration-300 ease-in-out md:static md:z-auto md:h-screen md:translate-x-0 md:transition-[width] md:duration-300 ${
-                    isCollapsed ? "md:w-[76px]" : "md:w-[260px]"
-                } ${
+                style={sidebarStyle}
+                className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[280px] shrink-0 flex-col border-r transition-transform duration-300 ease-in-out md:relative md:z-auto md:h-screen md:w-[var(--sidebar-width)] md:translate-x-0 md:transition-none ${
                     mobileOpen
                         ? "translate-x-0"
                         : "-translate-x-full"
                 } ${sidebarClass}`}
             >
+                {/* Resize handle (desktop only) */}
+                <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize sidebar"
+                    title="Drag to resize, double-click to collapse or expand"
+                    onPointerDown={onResizeStart}
+                    onDoubleClick={onToggleCollapse}
+                    className="group/resize absolute right-0 top-0 z-10 hidden h-full w-2 cursor-col-resize touch-none md:block"
+                >
+                    <div className="mx-auto h-full w-[2px] bg-transparent transition-colors group-hover/resize:bg-violet-500/60 group-active/resize:bg-violet-500" />
+                </div>
+
                 {/* Branding */}
                 <div
                     className={`flex h-[72px] shrink-0 ${
@@ -373,12 +467,12 @@ function Sidebar({
                             : "items-center gap-3 px-5"
                     }`}
                 >
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-600 shadow-lg shadow-violet-600/20">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-600 shadow-lg shadow-violet-600/20">
                         <Bot size={20} className="text-white" />
                     </div>
 
                     {!isCollapsed && (
-                        <span className="text-[15px] font-semibold tracking-wide">
+                        <span className="min-w-0 truncate text-[15px] font-semibold tracking-wide">
                             Sightline AI
                         </span>
                     )}
@@ -489,7 +583,7 @@ function Sidebar({
                     </div>
                 )}
 
-                {/* Workspace */}
+                {/* Workspace: Overview, Settings, Help */}
                 <div
                     className={`shrink-0 pt-6 ${
                         isCollapsed ? "px-2" : "px-3"
@@ -503,28 +597,61 @@ function Sidebar({
                         </p>
                     )}
 
-                    <button
-                        type="button"
-                        onClick={handleOpenOverview}
-                        title="Overview"
-                        className={`flex h-9 w-full items-center rounded-lg text-sm transition ${
-                            isCollapsed
-                                ? "justify-center px-0"
-                                : "gap-3 px-3"
-                        } ${
-                            isOverviewActive
-                                ? "bg-violet-500/10 text-violet-500"
-                                : `${secondaryText} ${hoverClass}`
-                        }`}
-                    >
-                        <LayoutDashboard size={16} />
-                        {!isCollapsed && "Overview"}
-                    </button>
+                    <div className="space-y-1">
+                        <button
+                            type="button"
+                            onClick={handleOpenOverview}
+                            title="Overview"
+                            className={`flex h-9 w-full items-center rounded-lg text-sm transition ${
+                                isCollapsed
+                                    ? "justify-center px-0"
+                                    : "gap-3 px-3"
+                            } ${
+                                isOverviewActive
+                                    ? "bg-violet-500/10 text-violet-500"
+                                    : `${secondaryText} ${hoverClass}`
+                            }`}
+                        >
+                            <LayoutDashboard size={16} />
+                            {!isCollapsed && "Overview"}
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={handleOpenSettings}
+                            title="Settings"
+                            className={`flex h-9 w-full items-center rounded-lg text-sm transition ${
+                                isCollapsed
+                                    ? "justify-center px-0"
+                                    : "gap-3 px-3"
+                            } ${secondaryText} ${hoverClass}`}
+                        >
+                            <Settings size={16} />
+                            {!isCollapsed && "Settings"}
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={handleOpenHelp}
+                            title="Help"
+                            className={`flex h-9 w-full items-center rounded-lg text-sm transition ${
+                                isCollapsed
+                                    ? "justify-center px-0"
+                                    : "gap-3 px-3"
+                            } ${secondaryText} ${hoverClass}`}
+                        >
+                            <CircleHelp size={16} />
+                            {!isCollapsed && "Help"}
+                        </button>
+                    </div>
                 </div>
 
                 {/* Conversation History */}
                 {isCollapsed ? (
-                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-7">
+                    <div
+                        onScroll={closeOptionsMenu}
+                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-7"
+                    >
                         <div className="space-y-2">
                             {conversationsLoading ? (
                                 <div className="space-y-3 px-2 py-3">
@@ -585,7 +712,10 @@ function Sidebar({
                         </div>
                     </div>
                 ) : (
-                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-7">
+                    <div
+                        onScroll={closeOptionsMenu}
+                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-7"
+                    >
                         <div className="mb-3 flex items-center justify-between gap-1 px-3">
                             <p
                                 className={`min-w-0 flex-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${mutedText}`}
@@ -852,7 +982,7 @@ function Sidebar({
                                                                         )}
                                                                     </button>
 
-                                                                    {/* Conversation options */}
+                                                                    {/* Conversation options button */}
                                                                     <div
                                                                         data-conversation-menu
                                                                         className="relative mr-1 flex shrink-0 items-center"
@@ -867,11 +997,12 @@ function Sidebar({
                                                                             aria-expanded={
                                                                                 isMenuOpen
                                                                             }
-                                                                            onClick={() =>
-                                                                                setOpenMenuId(
-                                                                                    isMenuOpen
-                                                                                        ? null
-                                                                                        : conversation._id
+                                                                            onClick={(
+                                                                                event
+                                                                            ) =>
+                                                                                handleToggleOptionsMenu(
+                                                                                    event,
+                                                                                    conversation._id
                                                                                 )
                                                                             }
                                                                             className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
@@ -889,57 +1020,6 @@ function Sidebar({
                                                                                 <MoreHorizontal size={17} />
                                                                             )}
                                                                         </button>
-
-                                                                        {isMenuOpen && (
-                                                                            <div
-                                                                                className={`absolute right-0 top-8 z-30 w-36 rounded-lg border p-1 shadow-xl ${
-                                                                                    isDark
-                                                                                        ? "border-white/[0.08] bg-[#18181b]"
-                                                                                        : "border-zinc-200 bg-white"
-                                                                                }`}
-                                                                            >
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        setActionError("");
-
-                                                                                        setEditingId(
-                                                                                            conversation._id
-                                                                                        );
-
-                                                                                        setEditingTitle(
-                                                                                            conversation.title ||
-                                                                                                ""
-                                                                                        );
-
-                                                                                        setOpenMenuId(
-                                                                                            null
-                                                                                        );
-                                                                                    }}
-                                                                                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs transition ${
-                                                                                        isDark
-                                                                                            ? "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
-                                                                                            : "text-zinc-700 hover:bg-zinc-100"
-                                                                                    }`}
-                                                                                >
-                                                                                    <Pencil size={14} />
-                                                                                    Rename
-                                                                                </button>
-
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() =>
-                                                                                        handleRequestDelete(
-                                                                                            conversation
-                                                                                        )
-                                                                                    }
-                                                                                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-400 transition hover:bg-red-500/10 hover:text-red-300"
-                                                                                >
-                                                                                    <Trash2 size={14} />
-                                                                                    Delete
-                                                                                </button>
-                                                                            </div>
-                                                                        )}
                                                                     </div>
                                                                 </>
                                                             )}
@@ -955,7 +1035,7 @@ function Sidebar({
                     </div>
                 )}
 
-                {/* Bottom Navigation */}
+                {/* Account */}
                 <div
                     className={`shrink-0 border-t py-3 ${
                         isCollapsed ? "px-2" : "px-3"
@@ -967,43 +1047,9 @@ function Sidebar({
                 >
                     <button
                         type="button"
-                        onClick={() => {
-                            setSettingsOpen(true);
-                            onCloseMobile();
-                        }}
-                        title="Settings"
-                        className={`flex h-9 w-full items-center rounded-lg text-sm transition ${
-                            isCollapsed
-                                ? "justify-center px-0"
-                                : "gap-3 px-3"
-                        } ${secondaryText} ${hoverClass}`}
-                    >
-                        <Settings size={16} />
-                        {!isCollapsed && "Settings"}
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleOpenHelp}
-                        title="Help"
-                        className={`flex h-9 w-full items-center rounded-lg text-sm transition ${
-                            isCollapsed
-                                ? "justify-center px-0"
-                                : "gap-3 px-3"
-                        } ${secondaryText} ${hoverClass}`}
-                    >
-                        <CircleHelp size={16} />
-                        {!isCollapsed && "Help"}
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setSettingsOpen(true);
-                            onCloseMobile();
-                        }}
+                        onClick={handleOpenSettings}
                         title={user?.name || "Your account"}
-                        className={`mt-3 flex w-full items-center rounded-lg py-3 text-left transition ${
+                        className={`flex w-full items-center rounded-lg py-3 text-left transition ${
                             isCollapsed
                                 ? "justify-center px-0"
                                 : "gap-3 px-3"
@@ -1033,6 +1079,60 @@ function Sidebar({
                     </button>
                 </div>
             </aside>
+
+            {/* Conversation options menu.
+                Rendered in a portal with fixed positioning so the
+                scrollable list can never clip or hide it. */}
+            {openMenuId &&
+                menuPosition &&
+                menuConversation &&
+                createPortal(
+                    <div
+                        data-conversation-menu
+                        style={{
+                            top: menuPosition.top,
+                            left: menuPosition.left,
+                            width: OPTIONS_MENU_WIDTH,
+                        }}
+                        className={`fixed z-[60] rounded-lg border p-1 shadow-xl ${
+                            isDark
+                                ? "border-white/[0.08] bg-[#18181b]"
+                                : "border-zinc-200 bg-white"
+                        }`}
+                    >
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setActionError("");
+                                setEditingId(menuConversation._id);
+                                setEditingTitle(
+                                    menuConversation.title || ""
+                                );
+                                closeOptionsMenu();
+                            }}
+                            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs transition ${
+                                isDark
+                                    ? "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                                    : "text-zinc-700 hover:bg-zinc-100"
+                            }`}
+                        >
+                            <Pencil size={14} />
+                            Rename
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() =>
+                                handleRequestDelete(menuConversation)
+                            }
+                            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-400 transition hover:bg-red-500/10 hover:text-red-300"
+                        >
+                            <Trash2 size={14} />
+                            Delete
+                        </button>
+                    </div>,
+                    document.body
+                )}
 
             {/* Delete Confirmation Dialog */}
             {pendingDelete && (
@@ -1109,7 +1209,7 @@ function Sidebar({
                                         : "text-zinc-600 hover:bg-zinc-200"
                                 }`}
                             >
-                                Cancel
+                                No
                             </button>
 
                             <button
@@ -1127,10 +1227,7 @@ function Sidebar({
                                         Deleting...
                                     </>
                                 ) : (
-                                    <>
-                                        <Trash2 size={14} />
-                                        Delete
-                                    </>
+                                    "Yes"
                                 )}
                             </button>
                         </div>

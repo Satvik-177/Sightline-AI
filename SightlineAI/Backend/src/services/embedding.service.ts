@@ -1,4 +1,3 @@
-
 import { GoogleGenerativeAIEmbeddings } from "@langchain/google-genai";
 import { env } from "../config/env.js";
 
